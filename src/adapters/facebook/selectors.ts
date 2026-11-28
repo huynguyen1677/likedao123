@@ -8,7 +8,7 @@ export const FACEBOOK_SELECTORS = {
   // Primary page landmarks
   mainRegion: '[role="main"]',
   feedRegion: '[role="feed"], [data-pagelet*="ProfileTimeline"], [data-pagelet*="PageFeed"]',
-  articleNodes: '[role="article"]',
+  articleNodes: '[role="article"], [aria-posinset]',
 
   // Comment containers (MUST be excluded when inspecting post metadata or post reaction buttons)
   commentContainers: [
@@ -60,13 +60,16 @@ export const FACEBOOK_SELECTORS = {
     '[aria-label="Thích" i][role="button"]',
   ].join(', '),
 
-  // Post sub-elements
-  postMessage: '[data-ad-preview="message"], [data-ad-comet-preview="message"], [data-ffa-role="post-content"]',
+  // Post sub-elements (Comet 2026 + legacy semantic fallbacks)
+  postMessage:
+    '[data-ad-rendering-role="story_message"], [data-ad-preview="message"], [data-ad-comet-preview="message"], [data-ffa-role="post-content"]',
   postTimestampLink:
-    'a[href*="/posts/"], a[href*="permalink.php"], a[href*="story_fbid="], a[href*="/photos/"], a[href*="/videos/"], a[href*="/reel/"], a[href*="/reels/"], time, abbr[data-utime], [data-ffa-role="post-timestamp"]',
-  postAuthorLink: 'h2 a[href], h3 a[href], h4 a[href], strong a[href], [data-ffa-role="post-author"]',
+    'a[href*="/posts/"], a[href*="pfbid"], a[href*="permalink.php"], a[href*="story_fbid="], a[href*="/photos/"], a[href*="/photo"], a[href*="/videos/"], a[href*="/reel/"], a[href*="/reels/"], time, abbr[data-utime], [data-ffa-role="post-timestamp"]',
+  postAuthorLink:
+    '[data-ad-rendering-role="profile_name"] a[href], h2 a[href], h3 a[href], h4 a[href], strong a[href], [data-ffa-role="post-author"]',
   postActionBar: '[data-ffa-role="post-actions"], [role="toolbar"]',
-  reactionButtons: '[role="button"][aria-label], button[aria-label]',
+  likeButtonRole: '[data-ad-rendering-role="like_button"]',
+  reactionButtons: '[role="button"], button',
   pinnedIndicators: '[data-ffa-pinned="true"], [aria-label*="Pinned" i], [aria-label*="Đã ghim" i]',
   videoElements: 'video, [data-ffa-media="video"]',
   photoElements: 'img[src]:not([aria-hidden="true"]), [data-ffa-media="photo"]',

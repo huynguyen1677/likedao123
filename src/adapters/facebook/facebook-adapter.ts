@@ -9,6 +9,7 @@ import { FacebookPageDetector, type PageDetectionResult } from './facebook-page-
 import {
   FacebookPostDetector,
   type PostScanResult,
+  type ProgressiveScrollScanOptions,
   type TargetFanpageContext,
 } from './facebook-post-detector';
 import { FacebookPostLocator, type PostLocatorQuery } from './facebook-post-locator';
@@ -41,6 +42,7 @@ export class FacebookAdapter {
       this.linkParser,
       this.dateParser,
       this.reactionDetector,
+      this.sessionDetector,
     );
     this.postLocator = new FacebookPostLocator(this.linkParser);
     this.interactionVerifier = new FacebookInteractionVerifier(
@@ -64,6 +66,15 @@ export class FacebookAdapter {
     timezone = 'Asia/Ho_Chi_Minh',
   ): PostScanResult {
     return this.postDetector.scanDocument(doc, target, referenceNowUtc, timezone);
+  }
+
+  scanWithProgressiveScroll(
+    doc: Document,
+    win: Window,
+    target: TargetFanpageContext,
+    options?: ProgressiveScrollScanOptions,
+  ): Promise<PostScanResult> {
+    return this.postDetector.scanWithProgressiveScroll(doc, win, target, options);
   }
 
   preCheckPostInteraction(doc: Document, query: PostLocatorQuery): PreCheckResult {

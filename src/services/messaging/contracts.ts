@@ -69,6 +69,8 @@ export const RuntimeMessageSchema = z.discriminatedUnion('type', [
       facebookPageId: z.string().optional(),
       pageName: z.string().optional(),
       timezone: z.string().min(1),
+      startUtc: z.string().optional(),
+      endUtc: z.string().optional(),
     }),
   }),
   BaseEnvelope.extend({

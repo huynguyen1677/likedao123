@@ -233,6 +233,7 @@ export function parseFacebookDateText(
   const tz = isValidTimezone(timezone) ? timezone : DEFAULT_TIMEZONE;
   const cleaned = rawText
     .replace(/\u00A0/g, ' ')
+    .replace(/[·•].*$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -290,6 +291,16 @@ export function parseFacebookDateText(
     };
   }
 
+  // 5b. Relative weeks: "2 tuần trước", "2 tuần", "2w", "2 weeks ago"
+  const weekMatch = lower.match(/^(\d+)\s*(tuần trước|tuần|w|wk|wks|week|weeks)(\s+ago)?$/i);
+  if (weekMatch) {
+    const weeks = Number(weekMatch[1]);
+    return {
+      publishedAt: new Date(referenceNowUtc.getTime() - weeks * 7 * 86_400_000).toISOString(),
+      confidence: DateConfidence.RELATIVE,
+    };
+  }
+
   // 6. "Hôm qua" / "Yesterday" (with optional time)
   const yesterdayMatch = lower.match(
     /^(hôm qua|yesterday)(?:\s+(?:lúc|at)\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?)?$/i,
@@ -305,9 +316,9 @@ export function parseFacebookDateText(
     };
   }
 
-  // 7. Vietnamese absolute: "15 tháng 11, 2026 lúc 14:30" | "15 tháng 11, 2026" | "15 tháng 11 lúc 09:00" | "15 tháng 11" | "15 Thg 11, 2026"
+  // 7. Vietnamese absolute: "Thứ Sáu, 27 Tháng 11, 2026 lúc 09:52" | "15 tháng 11, 2026 lúc 14:30" | "15 tháng 11" | "15 Thg 11, 2026"
   const viMatch = lower.match(
-    /^(?:thứ\s+[a-z0-9à-ỹ]+,\s+)?(\d{1,2})\s+(?:tháng|thg)\s+(\d{1,2})(?:[,\s]+(?:năm\s+)?(\d{4}))?(?:\s+lúc\s+(\d{1,2}):(\d{2}))?$/i,
+    /^(?:(?:thứ\s+[a-z0-9à-ỹ]+|chủ\s+nhật),?\s+)?(\d{1,2})\s+(?:tháng|thg)\s+(\d{1,2})(?:[,\s]+(?:năm\s+)?(\d{4}))?(?:\s+lúc\s+(\d{1,2}):(\d{2}))?$/i,
   );
   if (viMatch) {
     const day = Number(viMatch[1]);
@@ -332,9 +343,9 @@ export function parseFacebookDateText(
     };
   }
 
-  // 8. English absolute: "November 15, 2026 at 2:30 PM" | "November 15, 2026" | "November 15 at 14:00" | "Nov 15"
+  // 8. English absolute: "Friday, November 15, 2026 at 2:30 PM" | "November 15, 2026" | "Nov 15"
   const enMatch1 = lower.match(
-    /^(?:[a-z]+,\s+)?([a-z]+)\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+at\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?)?$/i,
+    /^(?:[a-z]+,?\s+)?([a-z]+)\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+at\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?)?$/i,
   );
   if (enMatch1 && ENGLISH_MONTHS[enMatch1[1]!]) {
     const month = ENGLISH_MONTHS[enMatch1[1]!]!;
@@ -354,9 +365,9 @@ export function parseFacebookDateText(
     };
   }
 
-  // 9. English day-first: "15 November 2026 at 14:30" | "15 Nov 2026" | "15 November"
+  // 9. English day-first: "Friday 27 November 2026 at 09:52" | "15 November 2026 at 14:30" | "15 Nov 2026" | "15 November"
   const enMatch2 = lower.match(
-    /^(\d{1,2})\s+([a-z]+)(?:,?\s+(\d{4}))?(?:\s+at\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?)?$/i,
+    /^(?:[a-z]+,?\s+)?(\d{1,2})\s+([a-z]+)(?:,?\s+(\d{4}))?(?:\s+at\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?)?$/i,
   );
   if (enMatch2 && ENGLISH_MONTHS[enMatch2[2]!]) {
     const day = Number(enMatch2[1]);

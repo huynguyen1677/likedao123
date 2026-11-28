@@ -82,6 +82,7 @@ export interface ContentScriptBridge {
     tabId: number,
     job: FanpageJob,
     timezone: string,
+    dateRange?: DateRangeConfig,
   ): Promise<PageScanBridgeResult>;
   preCheckPost(tabId: number, post: FacebookPost): Promise<PostPreCheckBridgeResult>;
   confirmLikePost(tabId: number, post: FacebookPost): Promise<PostConfirmLikeBridgeResult>;
@@ -657,9 +658,11 @@ export class TaskQueueService {
 
       const resolvedName = validation.pageName ?? job.name;
       const resolvedPageId = validation.facebookPageId ?? job.facebookPageId;
+      const resolvedCanonicalUrl = validation.canonicalUrl ?? job.canonicalUrl;
       this.updateFanpageAt(index, {
         name: resolvedName,
         facebookPageId: resolvedPageId,
+        canonicalUrl: resolvedCanonicalUrl,
         status: transitionFanpageStatus(FanpageStatus.VALIDATING, FanpageStatus.READY),
       });
       this.updateFanpageAt(index, {
@@ -679,6 +682,7 @@ export class TaskQueueService {
         tab.id,
         this.activeTask.fanpages[index]!,
         this.activeTask.dateRange.timezone,
+        this.activeTask.dateRange,
       );
 
       if (!scanResult.ok) {

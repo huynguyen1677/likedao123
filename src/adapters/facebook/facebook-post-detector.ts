@@ -5,6 +5,7 @@ import { sanitizePlainText } from '../../utils';
 import { FacebookDateParser } from './facebook-date-parser';
 import { FacebookLinkParser } from './facebook-link-parser';
 import { FacebookReactionDetector } from './facebook-reaction-detector';
+import { FacebookSessionDetector } from './facebook-session-detector';
 import {
   FACEBOOK_SELECTORS,
   PINNED_TEXT_PATTERNS,
@@ -16,6 +17,7 @@ export interface PostScanResult {
   posts: RawDiscoveredPost[];
   scanCoverage: ScanCoverage;
   skippedNoiseCount: number;
+  scrollStepsExecuted?: number;
 }
 
 export interface TargetFanpageContext {
@@ -25,11 +27,32 @@ export interface TargetFanpageContext {
   pageName?: string;
 }
 
+export interface ProgressiveScrollScanOptions {
+  timezone?: string;
+  startUtc?: string;
+  endUtc?: string;
+  referenceNowUtc?: Date;
+  maxScrollSteps?: number;
+  scrollDelayMs?: number;
+  initialWaitMs?: number;
+  consecutiveOlderStopThreshold?: number;
+}
+
+function normalizePageTitleName(name: string | undefined): string {
+  if (!name) return '';
+  return name
+    .replace(/\s*\|\s*Facebook.*$/i, '')
+    .split('|')[0]!
+    .trim()
+    .toLowerCase();
+}
+
 export class FacebookPostDetector {
   constructor(
     private readonly linkParser = new FacebookLinkParser(),
     private readonly dateParser = new FacebookDateParser(),
     private readonly reactionDetector = new FacebookReactionDetector(),
+    private readonly sessionDetector = new FacebookSessionDetector(),
   ) {}
 
   scanDocument(
@@ -38,11 +61,33 @@ export class FacebookPostDetector {
     referenceNowUtc: Date = new Date(),
     timezone = 'Asia/Ho_Chi_Minh',
   ): PostScanResult {
-    const articles = Array.from(doc.querySelectorAll(FACEBOOK_SELECTORS.articleNodes));
+    const rawNodes = Array.from(doc.querySelectorAll(FACEBOOK_SELECTORS.articleNodes));
+    // Deduplicate elements matched by both [role="article"] and [aria-posinset]
+    const seenEls = new Set<Element>();
+    const articles: Element[] = [];
+    for (const node of rawNodes) {
+      if (seenEls.has(node)) continue;
+      seenEls.add(node);
+      articles.push(node);
+    }
+
     const posts: RawDiscoveredPost[] = [];
     let skippedNoiseCount = 0;
 
+    // Also inspect current document URL slug in case Facebook redirected profile.php?id=... -> /slug
+    const liveUrlSlug = this.extractSlugFromUrl(doc.location?.href);
+    const effectiveTarget: TargetFanpageContext = {
+      ...target,
+      pageSlug: target.pageSlug ?? liveUrlSlug,
+    };
+
     for (const article of articles) {
+      // Skip empty Comet skeleton placeholders (no text & no links)
+      if (this.isEmptySkeleton(article)) {
+        skippedNoiseCount++;
+        continue;
+      }
+
       // Skip nested articles (comments or embedded quoted articles)
       if (this.isNestedOrCommentArticle(article)) {
         skippedNoiseCount++;
@@ -55,7 +100,7 @@ export class FacebookPostDetector {
         continue;
       }
 
-      const belongsToTarget = this.verifyTargetFanpageOwnership(article, target);
+      const belongsToTarget = this.verifyTargetFanpageOwnership(article, effectiveTarget, liveUrlSlug);
       if (belongsToTarget === false) {
         skippedNoiseCount++;
         continue;
@@ -67,6 +112,12 @@ export class FacebookPostDetector {
       const contentPreview = this.extractContentPreview(article);
       const isPinned = this.detectPinned(article);
       const postType = this.detectPostType(article, linkInfo?.canonicalUrl);
+
+      // Skip completely empty non-post containers that have no link, no date, and no content
+      if (!linkInfo && !dateInfo.parsed.publishedAt && !contentPreview) {
+        skippedNoiseCount++;
+        continue;
+      }
 
       posts.push({
         facebookPostId:
@@ -84,7 +135,6 @@ export class FacebookPostDetector {
       });
     }
 
-    // Never claim verified complete on infinite-scroll Facebook feeds unless explicitly marked end-of-feed
     const endOfFeed = Boolean(doc.querySelector('[data-ffa-end-of-feed="true"]'));
     return {
       posts,
@@ -93,10 +143,174 @@ export class FacebookPostDetector {
     };
   }
 
+  /**
+   * Waits for Facebook Comet SPA feed to hydrate, then progressively scrolls and
+   * accumulates posts across virtualized DOM passes so posts are not missed when
+   * only 1-3 articles render initially.
+   */
+  async scanWithProgressiveScroll(
+    doc: Document,
+    win: Window,
+    target: TargetFanpageContext,
+    options: ProgressiveScrollScanOptions = {},
+  ): Promise<PostScanResult> {
+    const timezone = options.timezone ?? 'Asia/Ho_Chi_Minh';
+    const referenceNowUtc = options.referenceNowUtc ?? new Date();
+    const maxScrollSteps = options.maxScrollSteps ?? 25;
+    const scrollDelayMs = options.scrollDelayMs ?? 1000;
+    const initialWaitMs = options.initialWaitMs ?? 4000;
+    const consecutiveOlderStopThreshold = options.consecutiveOlderStopThreshold ?? 5;
+    const startUtcMs = options.startUtc ? Date.parse(options.startUtc) : Number.NaN;
+
+    // 1. Wait for at least one non-skeleton post to hydrate on Comet SPA
+    const waitDeadline = Date.now() + initialWaitMs;
+    while (Date.now() < waitDeadline) {
+      const initialCheck = this.scanDocument(doc, target, referenceNowUtc, timezone);
+      if (initialCheck.posts.length > 0) break;
+      await this.sleep(300);
+    }
+
+    const accumulated = new Map<string, RawDiscoveredPost>();
+    let totalSkippedNoise = 0;
+    let consecutiveNoGrowth = 0;
+    let scrollStepsExecuted = 0;
+    let reachedEndOfFeed = false;
+
+    const collectCurrentPass = (): { addedCount: number; nonPinnedOlderStreak: number; endOfFeed: boolean } => {
+      const pass = this.scanDocument(doc, target, referenceNowUtc, timezone);
+      totalSkippedNoise += pass.skippedNoiseCount;
+
+      let addedCount = 0;
+      let nonPinnedOlderStreak = 0;
+
+      for (const post of pass.posts) {
+        const key = this.buildAccumulationKey(post);
+        if (!accumulated.has(key)) {
+          accumulated.set(key, post);
+          addedCount++;
+        } else {
+          // Upgrade existing entry if a later pass resolved missing fields (e.g. date/link after hydration)
+          const existing = accumulated.get(key)!;
+          if (!existing.isoTimestamp && post.isoTimestamp) {
+            accumulated.set(key, { ...existing, ...post });
+          }
+        }
+      }
+
+      // Evaluate trailing older streak across accumulated non-pinned posts
+      if (!Number.isNaN(startUtcMs)) {
+        const allValues = Array.from(accumulated.values());
+        for (let i = allValues.length - 1; i >= 0; i--) {
+          const p = allValues[i]!;
+          if (p.isPinned) continue;
+          const ts = p.isoTimestamp ? Date.parse(p.isoTimestamp) : Number.NaN;
+          if (Number.isNaN(ts)) continue;
+          if (ts < startUtcMs) {
+            nonPinnedOlderStreak++;
+          } else {
+            break;
+          }
+        }
+      }
+
+      return {
+        addedCount,
+        nonPinnedOlderStreak,
+        endOfFeed: pass.scanCoverage === ScanCoverage.VERIFIED_COMPLETE,
+      };
+    };
+
+    const firstPass = collectCurrentPass();
+    if (firstPass.endOfFeed) {
+      reachedEndOfFeed = true;
+    }
+
+    let lastScrollHeight = doc.documentElement?.scrollHeight ?? 0;
+
+    for (let step = 0; step < maxScrollSteps && !reachedEndOfFeed; step++) {
+      // Stop immediately if Facebook triggers login wall or platform restriction mid-scroll
+      const session = this.sessionDetector.detect(doc, doc.location?.href);
+      if (!session.isAuthenticated || session.hasPlatformRestriction) {
+        break;
+      }
+
+      // Stop if we already observed enough consecutive non-pinned posts older than startDate
+      if (firstPass.nonPinnedOlderStreak >= consecutiveOlderStopThreshold) {
+        break;
+      }
+
+      // Scroll smoothly by ~85% of viewport height to trigger Facebook's intersection observer
+      const delta = Math.max(600, Math.floor((win.innerHeight || 900) * 0.85));
+      win.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
+      scrollStepsExecuted++;
+
+      await this.sleep(scrollDelayMs);
+
+      const passResult = collectCurrentPass();
+      if (passResult.endOfFeed) {
+        reachedEndOfFeed = true;
+        break;
+      }
+      if (passResult.nonPinnedOlderStreak >= consecutiveOlderStopThreshold) {
+        break;
+      }
+
+      const currentScrollHeight = doc.documentElement?.scrollHeight ?? 0;
+      if (passResult.addedCount === 0 && currentScrollHeight <= lastScrollHeight) {
+        consecutiveNoGrowth++;
+        if (consecutiveNoGrowth >= 3) {
+          break;
+        }
+      } else {
+        consecutiveNoGrowth = 0;
+      }
+      lastScrollHeight = Math.max(lastScrollHeight, currentScrollHeight);
+    }
+
+    // Scroll back to top gently so user sees start of Fanpage cleanly
+    try {
+      win.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    } catch {
+      // Ignore in non-scrollable environments
+    }
+
+    return {
+      posts: Array.from(accumulated.values()),
+      scanCoverage: reachedEndOfFeed ? ScanCoverage.VERIFIED_COMPLETE : ScanCoverage.OBSERVED_ONLY,
+      skippedNoiseCount: totalSkippedNoise,
+      scrollStepsExecuted,
+    };
+  }
+
+  private buildAccumulationKey(post: RawDiscoveredPost): string {
+    if (post.facebookPostId) return `fbid:${post.facebookPostId}`;
+    if (post.canonicalUrl) return `url:${post.canonicalUrl.toLowerCase()}`;
+    return `fallback:${post.isoTimestamp ?? ''}:${(post.contentPreview ?? '').slice(0, 60)}`;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private extractSlugFromUrl(rawUrl: string | undefined): string | undefined {
+    if (!rawUrl) return undefined;
+    const norm = normalizeFacebookUrl(rawUrl);
+    if (!norm.ok) return undefined;
+    const first = norm.url.pathname.split('/').filter(Boolean)[0]?.toLowerCase();
+    if (!first || first === 'profile.php' || first === 'pages') return undefined;
+    return first;
+  }
+
+  private isEmptySkeleton(article: Element): boolean {
+    const hasText = (article.textContent ?? '').trim().length > 0;
+    if (hasText) return false;
+    return !article.querySelector('a[href], img, video');
+  }
+
   private isNestedOrCommentArticle(article: Element): boolean {
     if (article.matches(FACEBOOK_SELECTORS.commentContainers)) return true;
     const parentArticle = article.parentElement?.closest(FACEBOOK_SELECTORS.articleNodes);
-    if (parentArticle) return true;
+    if (parentArticle && parentArticle !== article) return true;
     const parentComment = article.parentElement?.closest(FACEBOOK_SELECTORS.commentContainers);
     if (parentComment) return true;
     return false;
@@ -106,51 +320,94 @@ export class FacebookPostDetector {
     if (article.getAttribute('data-ffa-sponsored') === 'true') return true;
     if (article.getAttribute('data-ffa-suggested') === 'true') return true;
 
-    // Inspect header text only (first 400 chars excluding comments)
-    const headerClone = this.getNonCommentText(article, 400).toLowerCase();
-    if (SPONSORED_LABELS.some((label) => headerClone.includes(label))) return true;
-    if (SUGGESTED_LABELS.some((label) => headerClone.includes(label))) return true;
+    const headerText = this.getNonCommentText(article, 400).toLowerCase();
+    if (SPONSORED_LABELS.some((label) => headerText.includes(label))) return true;
+    if (SUGGESTED_LABELS.some((label) => headerText.includes(label))) return true;
     return false;
   }
 
-  private verifyTargetFanpageOwnership(article: Element, target: TargetFanpageContext): boolean | null {
-    // Explicit test/adapter attribute
+  private verifyTargetFanpageOwnership(
+    article: Element,
+    target: TargetFanpageContext,
+    liveUrlSlug?: string,
+  ): boolean | null {
     const explicitAuthorSlug = article.getAttribute('data-ffa-author-slug')?.toLowerCase();
     const explicitAuthorId = article.getAttribute('data-ffa-author-id');
     if (explicitAuthorId && target.facebookPageId) {
       return explicitAuthorId === target.facebookPageId;
     }
-    if (explicitAuthorSlug && target.pageSlug) {
-      return explicitAuthorSlug === target.pageSlug.toLowerCase();
+    if (explicitAuthorSlug && (target.pageSlug || liveUrlSlug)) {
+      const expectedSlugs = new Set(
+        [target.pageSlug?.toLowerCase(), liveUrlSlug?.toLowerCase()].filter(Boolean),
+      );
+      return expectedSlugs.has(explicitAuthorSlug);
     }
 
-    const authorLink = article.querySelector<HTMLAnchorElement>(FACEBOOK_SELECTORS.postAuthorLink);
+    // Gather candidate author links (preferring Comet profile_name and headings, skipping /stories/)
+    const authorCandidates = Array.from(
+      article.querySelectorAll<HTMLAnchorElement>(FACEBOOK_SELECTORS.postAuthorLink),
+    ).filter((a) => !a.closest(FACEBOOK_SELECTORS.commentContainers) && !/\/stories\//i.test(a.getAttribute('href') ?? ''));
+
+    // Fallback: first non-story, non-post link in top of article (Comet sometimes puts author in plain <a role="link">)
+    if (authorCandidates.length === 0) {
+      const genericLinks = Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(
+        (a) => {
+          if (a.closest(FACEBOOK_SELECTORS.commentContainers)) return false;
+          if (a.closest(FACEBOOK_SELECTORS.sharedOriginContainers)) return false;
+          const href = a.getAttribute('href') ?? '';
+          if (!href || /\/(stories|posts|reel|reels|videos|photos|photo|permalink\.php)/i.test(href)) {
+            return false;
+          }
+          return (a.textContent ?? '').trim().length > 1;
+        },
+      );
+      if (genericLinks[0]) authorCandidates.push(genericLinks[0]);
+    }
+
+    const authorLink = authorCandidates[0];
     if (!authorLink) return null;
+
+    const targetNorm = normalizeFacebookUrl(target.canonicalUrl);
+    const expectedSlugs = new Set<string>();
+    if (target.pageSlug) expectedSlugs.add(target.pageSlug.toLowerCase());
+    if (liveUrlSlug) expectedSlugs.add(liveUrlSlug.toLowerCase());
+    if (targetNorm.ok) {
+      const seg = targetNorm.url.pathname.split('/').filter(Boolean)[0]?.toLowerCase();
+      if (seg && seg !== 'profile.php' && seg !== 'pages') expectedSlugs.add(seg);
+    }
+    const targetId = target.facebookPageId ?? (targetNorm.ok ? targetNorm.url.searchParams.get('id') : null);
+    const normalizedTargetName = normalizePageTitleName(target.pageName);
 
     const href = authorLink.getAttribute('href');
     if (href) {
-      const normalized = normalizeFacebookUrl(new URL(href, 'https://www.facebook.com').toString());
-      if (normalized.ok) {
-        const authorPath = normalized.url.pathname.toLowerCase();
-        const targetNorm = normalizeFacebookUrl(target.canonicalUrl);
-        if (targetNorm.ok) {
-          const targetFirstSeg = targetNorm.url.pathname.split('/').filter(Boolean)[0]?.toLowerCase();
-          const authorFirstSeg = authorPath.split('/').filter(Boolean)[0]?.toLowerCase();
-          if (targetFirstSeg && authorFirstSeg && targetFirstSeg !== 'profile.php') {
-            return authorFirstSeg === targetFirstSeg;
+      try {
+        const normalized = normalizeFacebookUrl(new URL(href, 'https://www.facebook.com').toString());
+        if (normalized.ok) {
+          const authorFirstSeg = normalized.url.pathname.split('/').filter(Boolean)[0]?.toLowerCase();
+          if (authorFirstSeg && authorFirstSeg !== 'profile.php' && expectedSlugs.size > 0) {
+            if (expectedSlugs.has(authorFirstSeg)) return true;
           }
-          const targetId = target.facebookPageId ?? targetNorm.url.searchParams.get('id');
           const authorId = normalized.url.searchParams.get('id');
           if (targetId && authorId) {
             return targetId === authorId;
           }
+          // If author slug clearly points to a DIFFERENT named page and name doesn't match, exclude it
+          if (authorFirstSeg && authorFirstSeg !== 'profile.php' && expectedSlugs.size > 0) {
+            const authorName = sanitizePlainText(authorLink.textContent, 120).toLowerCase();
+            if (normalizedTargetName && authorName && authorName === normalizedTargetName) {
+              return true;
+            }
+            return false;
+          }
         }
+      } catch {
+        // Fallback to name comparison
       }
     }
 
     const authorName = sanitizePlainText(authorLink.textContent, 120).toLowerCase();
-    if (authorName && target.pageName) {
-      return authorName === target.pageName.toLowerCase();
+    if (authorName && normalizedTargetName) {
+      return authorName === normalizedTargetName;
     }
 
     return null;
@@ -162,6 +419,7 @@ export class FacebookPostDetector {
       if (link.closest(FACEBOOK_SELECTORS.commentContainers)) continue;
       if (link.closest(FACEBOOK_SELECTORS.sharedOriginContainers)) continue;
       const href = link.getAttribute('href');
+      if (!href || /\/stories\//i.test(href)) continue;
       const parsed = this.linkParser.parsePostHref(href);
       if (parsed?.canonicalUrl) return parsed;
     }

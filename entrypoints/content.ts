@@ -101,16 +101,20 @@ export default defineContentScript({
                 return;
               }
 
-              const scan = adapter.scanVisiblePosts(
+              const scan = await adapter.scanWithProgressiveScroll(
                 document,
+                window,
                 {
                   canonicalUrl: msg.payload.canonicalUrl,
                   pageSlug: msg.payload.pageSlug,
                   facebookPageId: msg.payload.facebookPageId,
                   pageName: msg.payload.pageName,
                 },
-                new Date(),
-                msg.payload.timezone,
+                {
+                  timezone: msg.payload.timezone,
+                  startUtc: msg.payload.startUtc,
+                  endUtc: msg.payload.endUtc,
+                },
               );
 
               sendResponse({

@@ -174,5 +174,111 @@ describe('FacebookAdapter on VI & EN Synthetic DOM Fixtures', () => {
     expect(adapter.detectPage(groupDoc, 'https://www.facebook.com/groups/123').errorCode).toBe(
       ErrorCode.UNSUPPORTED_PAGE_TYPE,
     );
+
+    const twoStepDoc = parser.parseFromString('<html><body><div>Facebook</div></body></html>', 'text/html');
+    expect(
+      adapter.detectSession(
+        twoStepDoc,
+        'https://www.facebook.com/two_step_verification/authentication/?flow=pre_authentication',
+      ).errorCode,
+    ).toBe(ErrorCode.PLATFORM_RESTRICTION);
+  });
+
+  it('handles real Facebook Comet 2026 DOM (empty skeletons, Like: N people counters, aria-label=null Like button, Reel links & progressive scroll)', async () => {
+    const parser = new DOMParser();
+    const cometDoc = parser.parseFromString(
+      `<!doctype html>
+      <html>
+        <body>
+          <header data-ffa-session="authenticated"><button aria-label="Account">Acc</button></header>
+          <div role="main">
+            <h1>Trường CĐ Đại Việt Sài Gòn</h1>
+            <div id="feed">
+              <div role="article" aria-posinset="1">
+                <a href="/stories/102059008697693/abc" role="link">Active</a>
+                <a href="https://www.facebook.com/truongcddaivietsaigon?__cft__[0]=xyz" role="link">Trường CĐ Đại Việt Sài Gòn</a>
+                <span id="_r_1e_">Friday 27 November 2026 at 09:52</span>
+                <a href="https://www.facebook.com/reel/1735369374827671/?__cft__[0]=xyz" aria-label="22h" aria-labelledby="_r_1e_" role="link">22h</a>
+                <div data-ad-rendering-role="story_message">CHÚC MỪNG TÁC PHẨM ĐẠT GIẢI NHẤT CUỘC THI!</div>
+                <div role="button" aria-label="Like: 3 people"></div>
+                <div role="button" aria-label="Love: 1 person"></div>
+                <div role="button">Like</div>
+              </div>
+              <!-- Two empty Comet skeleton placeholders -->
+              <div role="article"></div>
+              <div role="article"></div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+
+    const scan1 = adapter.scanVisiblePosts(
+      cometDoc,
+      {
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon',
+        pageSlug: 'truongcddaivietsaigon',
+        pageName: 'Trường CĐ Đại Việt Sài Gòn',
+      },
+      refNow,
+      'Asia/Ho_Chi_Minh',
+    );
+
+    // Must find the 1 real post, skip 2 empty skeletons, NOT confuse "Love: 1 person" with user's Love reaction
+    expect(scan1.posts).toHaveLength(1);
+    expect(scan1.posts[0]?.facebookPostId).toBe('1735369374827671');
+    expect(scan1.posts[0]?.reaction).toBe(ReactionType.NONE);
+    expect(scan1.posts[0]?.isoTimestamp).toBe('2026-11-27T02:52:00.000Z');
+
+    // Verify progressive scroll accumulates lazy-loaded posts even when earlier posts are virtualized out
+    let scrollCount = 0;
+    const mockWindow = {
+      innerHeight: 800,
+      scrollBy: () => {
+        scrollCount++;
+        const feed = cometDoc.getElementById('feed')!;
+        if (scrollCount === 1) {
+          // Simulate Comet virtualizing post 1 out and hydrating post 2
+          feed.innerHTML = `
+            <div role="article" aria-posinset="2">
+              <a href="https://www.facebook.com/truongcddaivietsaigon" role="link">Trường CĐ Đại Việt Sài Gòn</a>
+              <a href="https://www.facebook.com/truongcddaivietsaigon/posts/pfbid02second" role="link">25 tháng 11, 2026</a>
+              <div data-ad-rendering-role="story_message">Bài viết số 2 tải sau khi cuộn.</div>
+              <div role="button">Thích</div>
+            </div>
+          `;
+        } else if (scrollCount === 2) {
+          feed.setAttribute('data-ffa-end-of-feed', 'true');
+        }
+      },
+      scrollTo: () => {},
+    } as unknown as Window;
+
+    const scrollScan = await adapter.scanWithProgressiveScroll(
+      cometDoc,
+      mockWindow,
+      {
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon',
+        pageSlug: 'truongcddaivietsaigon',
+        pageName: 'Trường CĐ Đại Việt Sài Gòn',
+      },
+      {
+        timezone: 'Asia/Ho_Chi_Minh',
+        startUtc: dateRange.startUtc,
+        endUtc: dateRange.endUtc,
+        referenceNowUtc: refNow,
+        maxScrollSteps: 5,
+        scrollDelayMs: 5,
+        initialWaitMs: 50,
+      },
+    );
+
+    // Must retain BOTH post 1 (from before virtualization) AND post 2 (from after scroll)!
+    expect(scrollScan.posts).toHaveLength(2);
+    expect(scrollScan.posts.map((p) => p.facebookPostId)).toEqual([
+      '1735369374827671',
+      'pfbid02second',
+    ]);
   });
 });

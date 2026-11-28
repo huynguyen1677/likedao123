@@ -13,7 +13,7 @@ export class FacebookSessionDetector {
     const urlStr = currentUrl ?? doc.location?.href ?? '';
 
     // Check URL-level checkpoint / restriction first
-    if (/\/checkpoint\/|\/challenge\/|\/block\//i.test(urlStr)) {
+    if (/\/checkpoint\/|\/challenge\/|\/block\/|\/two_step_verification\//i.test(urlStr)) {
       return {
         isAuthenticated: false,
         hasPlatformRestriction: true,

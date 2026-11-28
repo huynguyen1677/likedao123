@@ -73,6 +73,23 @@ describe('Date & Timezone Rules', () => {
     const novNoYear = parseFacebookDateText('November 15', refNow, 'UTC');
     expect(novNoYear.confidence).toBe(DateConfidence.APPROXIMATE);
     expect(novNoYear.publishedAt?.startsWith('2026-11-15')).toBe(true);
+
+    // Real Facebook Comet 2026 weekday + day-first timestamp format
+    const cometEn = parseFacebookDateText('Friday 27 November 2026 at 09:52', refNow, 'Asia/Ho_Chi_Minh');
+    expect(cometEn.confidence).toBe(DateConfidence.EXACT);
+    expect(cometEn.publishedAt).toBe('2026-11-27T02:52:00.000Z');
+
+    const cometVi = parseFacebookDateText(
+      'Thứ Sáu, 27 Tháng 11, 2026 lúc 09:52 · Đã chia sẻ với Công khai',
+      refNow,
+      'Asia/Ho_Chi_Minh',
+    );
+    expect(cometVi.confidence).toBe(DateConfidence.EXACT);
+    expect(cometVi.publishedAt).toBe('2026-11-27T02:52:00.000Z');
+
+    const shortHours = parseFacebookDateText('22h', refNow, 'Asia/Ho_Chi_Minh');
+    expect(shortHours.confidence).toBe(DateConfidence.RELATIVE);
+    expect(shortHours.publishedAt).toBe('2026-11-27T07:00:00.000Z');
   });
 
   it('returns UNKNOWN confidence for edit timestamps or unparseable strings instead of guessing', () => {

@@ -41,10 +41,11 @@ export default defineBackground(() => {
       return res.data;
     },
 
-    async scanPage(tabId, job, timezone): Promise<PageScanBridgeResult> {
+    async scanPage(tabId, job, timezone, dateRange): Promise<PageScanBridgeResult> {
       const slug = (() => {
         try {
-          return new URL(job.canonicalUrl).pathname.split('/').filter(Boolean)[0];
+          const seg = new URL(job.canonicalUrl).pathname.split('/').filter(Boolean)[0];
+          return seg && seg !== 'profile.php' ? seg : undefined;
         } catch {
           return undefined;
         }
@@ -57,8 +58,11 @@ export default defineBackground(() => {
         facebookPageId: job.facebookPageId,
         pageName: job.name,
         timezone,
+        startUtc: dateRange?.startUtc,
+        endUtc: dateRange?.endUtc,
       });
-      const res = await sendTabMessageWithTimeout<PageScanBridgeResult>(tabId, msg);
+      // Allow up to 90s for progressive scroll collection on multi-post Fanpages
+      const res = await sendTabMessageWithTimeout<PageScanBridgeResult>(tabId, msg, 90_000);
       if (!res.ok || !res.data) {
         return {
           ok: false,

@@ -1,7 +1,0 @@
-.output
-.wxt
-dist
-coverage
-pnpm-lock.yaml
-playwright-report
-test-results

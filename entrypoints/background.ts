@@ -24,10 +24,30 @@ export default defineBackground(() => {
   const logger = new LoggerService(storage);
   const tabManager = new BrowserTabManager();
 
+  const sendTabMessageReliable = async <D>(
+    tabId: number,
+    msg: Parameters<typeof sendTabMessageWithTimeout>[1],
+    timeoutMs?: number,
+    retries = 4,
+  ): Promise<RuntimeResponse<D>> => {
+    let lastRes: RuntimeResponse<D> | null = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const res = await sendTabMessageWithTimeout<D>(tabId, msg, timeoutMs);
+      if (res.ok || res.error?.code !== ErrorCode.CONTENT_SCRIPT_UNAVAILABLE) {
+        return res;
+      }
+      lastRes = res;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+    return lastRes!;
+  };
+
   const contentBridge: ContentScriptBridge = {
     async validatePage(tabId, expectedCanonicalUrl): Promise<PageValidationBridgeResult> {
       const msg = createMessage('PAGE_VALIDATE', { expectedCanonicalUrl });
-      const res = await sendTabMessageWithTimeout<PageValidationBridgeResult>(tabId, msg);
+      const res = await sendTabMessageReliable<PageValidationBridgeResult>(tabId, msg);
       if (!res.ok || !res.data) {
         return {
           ok: false,
@@ -62,7 +82,7 @@ export default defineBackground(() => {
         endUtc: dateRange?.endUtc,
       });
       // Allow up to 90s for progressive scroll collection on multi-post Fanpages
-      const res = await sendTabMessageWithTimeout<PageScanBridgeResult>(tabId, msg, 90_000);
+      const res = await sendTabMessageReliable<PageScanBridgeResult>(tabId, msg, 90_000);
       if (!res.ok || !res.data) {
         return {
           ok: false,
@@ -81,7 +101,7 @@ export default defineBackground(() => {
         facebookPostId: post.facebookPostId,
         canonicalUrl: post.canonicalUrl,
       });
-      const res = await sendTabMessageWithTimeout<PostPreCheckBridgeResult>(tabId, msg);
+      const res = await sendTabMessageReliable<PostPreCheckBridgeResult>(tabId, msg);
       if (!res.ok || !res.data) {
         return {
           ok: false,
@@ -102,7 +122,7 @@ export default defineBackground(() => {
         canonicalUrl: post.canonicalUrl,
         userConfirmed: true,
       });
-      const res = await sendTabMessageWithTimeout<PostConfirmLikeBridgeResult>(tabId, msg);
+      const res = await sendTabMessageReliable<PostConfirmLikeBridgeResult>(tabId, msg, 20_000);
       if (!res.ok || !res.data) {
         return {
           ok: false,

@@ -81,11 +81,20 @@ export class FacebookAdapter {
     return this.interactionVerifier.preCheck(doc, query);
   }
 
+  preCheckPostInteractionAsync(
+    doc: Document,
+    query: PostLocatorQuery,
+    waitTimeoutMs = 4500,
+  ): Promise<PreCheckResult> {
+    return this.interactionVerifier.preCheckWithWait(doc, query, waitTimeoutMs);
+  }
+
   confirmPostLike(
     doc: Document,
     query: PostLocatorQuery,
-    verifyDelayMs = 350,
+    verifyTimeoutMs = 2500,
+    locateWaitMs = 4500,
   ): Promise<InteractionExecutionResult> {
-    return this.interactionVerifier.executeConfirmedLike(doc, query, verifyDelayMs);
+    return this.interactionVerifier.executeConfirmedLike(doc, query, verifyTimeoutMs, locateWaitMs);
   }
 }

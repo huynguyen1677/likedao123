@@ -130,9 +130,10 @@ export default defineContentScript({
             }
 
             case 'POST_REVIEW_REQUEST': {
-              const pre = adapter.preCheckPostInteraction(document, {
+              const pre = await adapter.preCheckPostInteractionAsync(document, {
                 facebookPostId: msg.payload.facebookPostId,
                 canonicalUrl: msg.payload.canonicalUrl,
+                currentUrl: window.location.href,
               });
               sendResponse({
                 ok: true,
@@ -153,6 +154,7 @@ export default defineContentScript({
               const res = await adapter.confirmPostLike(document, {
                 facebookPostId: msg.payload.facebookPostId,
                 canonicalUrl: msg.payload.canonicalUrl,
+                currentUrl: window.location.href,
               });
               sendResponse({
                 ok: true,

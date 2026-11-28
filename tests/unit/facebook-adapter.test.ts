@@ -281,4 +281,46 @@ describe('FacebookAdapter on VI & EN Synthetic DOM Fixtures', () => {
       'pfbid02second',
     ]);
   });
+
+  it('locates and confirms Like on standalone Reel / permalink pages without [role="article"] and handles async React updates', async () => {
+    const parser = new DOMParser();
+    const reelDoc = parser.parseFromString(
+      `<!doctype html>
+      <html>
+        <body>
+          <div role="main">
+            <h1>Reel Player</h1>
+            <div role="button">Thích</div>
+            <div aria-label="Bình luận của User B" data-ffa-role="comment">
+              <div role="button" aria-label="Thích" aria-pressed="true">Thích</div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+    const reelLikeBtn = reelDoc.querySelector<HTMLElement>('[role="main"] > [role="button"]')!;
+    reelLikeBtn.addEventListener('click', () => {
+      // Simulate async React commit after click (~30ms)
+      setTimeout(() => {
+        reelLikeBtn.setAttribute('aria-label', 'Bỏ thích');
+        reelLikeBtn.setAttribute('aria-pressed', 'true');
+      }, 30);
+    });
+
+    const query = {
+      facebookPostId: '1735369374827671',
+      canonicalUrl: 'https://www.facebook.com/reel/1735369374827671',
+      currentUrl: 'https://www.facebook.com/reel/1735369374827671/',
+    };
+
+    const pre = await adapter.preCheckPostInteractionAsync(reelDoc, query, 100);
+    expect(pre.found).toBe(true);
+    expect(pre.canInteract).toBe(true);
+    expect(pre.reaction).toBe(ReactionType.NONE);
+
+    const res = await adapter.confirmPostLike(reelDoc, query, 500, 100);
+    expect(res.verified).toBe(true);
+    expect(res.verifiedReaction).toBe(ReactionType.LIKE);
+  });
 });

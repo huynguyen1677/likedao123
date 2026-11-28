@@ -67,8 +67,11 @@ const REMOVE_REACTION_PATTERNS: Array<{ type: ReactionType; patterns: RegExp[] }
       /\bremove like\b/i,
       /\bchange like\b/i,
       /\bunlike\b/i,
+      /\bliked\b/i,
       /\bbỏ thích\b/i,
       /\bgỡ thích\b/i,
+      /\bđã thích\b/i,
+      /\bthay đổi cảm xúc thích\b/i,
     ],
   },
 ];
@@ -102,6 +105,30 @@ function isInsideCommentOrNestedArticle(el: Element, postRoot: Element): boolean
 function isReactionSummaryControl(label: string, text: string): boolean {
   const combined = `${label} ${text}`.trim();
   return REACTION_COUNT_PATTERNS.some((re) => re.test(combined));
+}
+
+function hasActiveFacebookBlueAccent(btn: HTMLElement): boolean {
+  try {
+    const win = btn.ownerDocument.defaultView;
+    if (!win || typeof win.getComputedStyle !== 'function') return false;
+    const targets: Element[] = [btn, ...Array.from(btn.querySelectorAll('span, i, svg')).slice(0, 6)];
+    for (const el of targets) {
+      const color = win.getComputedStyle(el).color ?? '';
+      // Parse rgb(r, g, b) — Facebook active Like blue has high B (>180), low R (<90)
+      const m = color.match(/rgb\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+      if (m) {
+        const r = Number(m[1]);
+        const g = Number(m[2]);
+        const b = Number(m[3]);
+        if (b >= 180 && r <= 95 && b - r >= 100 && g >= 70) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore computedStyle errors in restricted environments
+  }
+  return false;
 }
 
 function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): ReactionDetectionResult | null {
@@ -152,6 +179,14 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
   );
   if (isLikeLabel) {
     if (ariaPressed === 'true') {
+      return {
+        reaction: ReactionType.LIKE,
+        actionButton: btn,
+        confidence: 'HIGH',
+      };
+    }
+    // Secondary signal ONLY when Facebook Comet omits aria-pressed & uses plain "Like"/"Thích"
+    if (ariaPressed === null && hasActiveFacebookBlueAccent(btn)) {
       return {
         reaction: ReactionType.LIKE,
         actionButton: btn,

@@ -420,7 +420,7 @@ export class TaskQueueService {
     }
 
     const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
-    await this.tabManager.waitForTabComplete(tab.id);
+    await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
 
     const check = await this.bridge.preCheckPost(tab.id, post);
     if (!check.ok || !check.found) {
@@ -470,7 +470,7 @@ export class TaskQueueService {
     }
 
     const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
-    await this.tabManager.waitForTabComplete(tab.id);
+    await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
 
     // Pre-check immediately before clicking
     const pre = await this.bridge.preCheckPost(tab.id, post);

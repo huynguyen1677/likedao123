@@ -30,6 +30,23 @@ export class FacebookInteractionVerifier {
 
   preCheck(doc: Document, query: PostLocatorQuery): PreCheckResult {
     const postEl = this.postLocator.locatePostElement(doc, query);
+    return this.evaluatePostElement(postEl);
+  }
+
+  /**
+   * Waits briefly for Facebook Comet SPA to render the post after navigation,
+   * then performs the pre-interaction safety check.
+   */
+  async preCheckWithWait(
+    doc: Document,
+    query: PostLocatorQuery,
+    waitTimeoutMs = 4500,
+  ): Promise<PreCheckResult> {
+    const postEl = await this.postLocator.waitForPostElement(doc, query, waitTimeoutMs);
+    return this.evaluatePostElement(postEl);
+  }
+
+  private evaluatePostElement(postEl: HTMLElement | null): PreCheckResult {
     if (!postEl) {
       return {
         found: false,
@@ -75,14 +92,15 @@ export class FacebookInteractionVerifier {
   }
 
   /**
-   * Executes a single user-confirmed Like interaction and verifies the actual post-click state.
+   * Executes a single user-confirmed Like interaction and polls DOM to verify the actual post-click state.
    */
   async executeConfirmedLike(
     doc: Document,
     query: PostLocatorQuery,
-    verifyDelayMs = 350,
+    verifyTimeoutMs = 2500,
+    locateWaitMs = 4500,
   ): Promise<InteractionExecutionResult> {
-    const postEl = this.postLocator.locatePostElement(doc, query);
+    const postEl = await this.postLocator.waitForPostElement(doc, query, locateWaitMs);
     if (!postEl) {
       return {
         verified: false,
@@ -112,30 +130,42 @@ export class FacebookInteractionVerifier {
     }
 
     if (typeof postEl.scrollIntoView === 'function') {
-      postEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      postEl.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
     }
 
     // Perform user-confirmed click on the verified post-level Like button
-    before.actionButton.click();
-
-    if (verifyDelayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, verifyDelayMs));
+    const btn = before.actionButton;
+    if (typeof btn.focus === 'function') {
+      btn.focus();
     }
+    btn.click();
 
-    // Re-verify actual DOM state after interaction
-    const after = this.reactionDetector.detectFromPostElement(postEl);
-    if (after.reaction === ReactionType.LIKE) {
-      return {
-        verified: true,
-        previousReaction: ReactionType.NONE,
-        verifiedReaction: ReactionType.LIKE,
-      };
-    }
+    // Poll until Facebook Comet commits the Like state (bounded by verifyTimeoutMs)
+    const pollInterval = Math.min(250, Math.max(10, verifyTimeoutMs));
+    const deadline = Date.now() + Math.max(0, verifyTimeoutMs);
+    let lastObserved: ReactionType = ReactionType.NONE;
+
+    do {
+      if (verifyTimeoutMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      }
+      // Re-locate post in case React replaced DOM subtree during mutation
+      const currentPostEl = this.postLocator.locatePostElement(doc, query) ?? postEl;
+      const after = this.reactionDetector.detectFromPostElement(currentPostEl);
+      lastObserved = after.reaction;
+      if (after.reaction === ReactionType.LIKE) {
+        return {
+          verified: true,
+          previousReaction: ReactionType.NONE,
+          verifiedReaction: ReactionType.LIKE,
+        };
+      }
+    } while (Date.now() < deadline);
 
     return {
       verified: false,
       previousReaction: ReactionType.NONE,
-      verifiedReaction: after.reaction,
+      verifiedReaction: lastObserved,
       errorCode: ErrorCode.INTERACTION_NOT_VERIFIED,
       reason: 'Không xác minh được trạng thái Like thực tế sau khi thao tác.',
     };

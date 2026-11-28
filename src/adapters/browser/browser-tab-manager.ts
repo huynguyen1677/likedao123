@@ -1,5 +1,5 @@
 import { ErrorCode } from '../../domain/enums';
-import { isAllowedFacebookHostname } from '../../domain/rules/link-rules';
+import { isAllowedFacebookHostname, normalizeFacebookUrl } from '../../domain/rules/link-rules';
 
 export interface ManagedTabInfo {
   id: number;
@@ -90,6 +90,10 @@ export class BrowserTabManager {
     if (this.managedTabId !== undefined) {
       const existing = await this.tabsApi.get(this.managedTabId);
       if (existing) {
+        // If already on the exact target URL, just focus it without forcing a full reload
+        if (existing.url && this.areSameCanonicalFacebookUrl(existing.url, targetUrl)) {
+          return this.tabsApi.update(existing.id, { active: makeActive });
+        }
         const updated = await this.tabsApi.update(existing.id, {
           url: targetUrl,
           active: makeActive,
@@ -124,8 +128,16 @@ export class BrowserTabManager {
     return { ok: true, tab };
   }
 
-  async waitForTabComplete(tabId: number, timeoutMs = 15_000, pollIntervalMs = 250): Promise<ManagedTabInfo> {
+  async waitForTabComplete(
+    tabId: number,
+    timeoutMs = 15_000,
+    pollIntervalMs = 250,
+    expectedUrl?: string,
+  ): Promise<ManagedTabInfo> {
     const deadline = Date.now() + timeoutMs;
+    const expectedNorm = expectedUrl ? normalizeFacebookUrl(expectedUrl) : null;
+    let sawLoading = false;
+
     while (Date.now() < deadline) {
       const tab = await this.tabsApi.get(tabId);
       if (!tab) {
@@ -133,14 +145,30 @@ export class BrowserTabManager {
           code: ErrorCode.TAB_CLOSED,
         });
       }
+      if (tab.status === 'loading') {
+        sawLoading = true;
+      }
       if (tab.status === 'complete') {
-        return tab;
+        // Avoid race condition where tabs.get() returns previous page's 'complete' right after tabs.update()
+        if (!expectedNorm || !expectedNorm.ok || sawLoading) {
+          return tab;
+        }
+        if (tab.url && this.areSameCanonicalFacebookUrl(tab.url, expectedNorm.normalizedUrl)) {
+          return tab;
+        }
       }
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
     throw Object.assign(new Error('Hết thời gian chờ tab Facebook tải xong.'), {
       code: ErrorCode.MESSAGE_TIMEOUT,
     });
+  }
+
+  private areSameCanonicalFacebookUrl(urlA: string, urlB: string): boolean {
+    const normA = normalizeFacebookUrl(urlA);
+    const normB = normalizeFacebookUrl(urlB);
+    if (!normA.ok || !normB.ok) return urlA === urlB;
+    return normA.canonicalKey === normB.canonicalKey;
   }
 
   isSafeFacebookUrl(rawUrl: string): boolean {

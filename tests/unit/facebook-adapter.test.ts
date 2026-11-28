@@ -403,4 +403,102 @@ describe('FacebookAdapter on VI & EN Synthetic DOM Fixtures', () => {
     expect(classified[0]?.status).toBe(PostStatus.PENDING_REVIEW);
     expect(classified[1]?.status).toBe(PostStatus.ALREADY_REACTED);
   });
+
+  it('matches exact 2026 logged-in Vietnamese Comet DOM: aria-posinset without role=article, "Bày tỏ cảm xúc Thích..." button with numeric text, H2 page name, and set=pcb post ID', async () => {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(
+      `<!doctype html>
+      <html lang="vi">
+        <head><title>(1) Facebook</title></head>
+        <body>
+          <div><h1>Thông báo</h1></div>
+          <div role="main">
+            <h2>Chi tiết</h2>
+            <h2>Liên kết</h2>
+            <h2>Bài viết</h2>
+            <h2>Trường CĐ Đại Việt Sài Gòn</h2>
+
+            <div aria-posinset="1">
+              <div data-ad-rendering-role="profile_name">
+                <a href="https://www.facebook.com/truongcddaivietsaigon?__cft__[0]=abc">Trường CĐ Đại Việt Sài Gòn</a>
+              </div>
+              <a href="https://www.facebook.com/photo/?fbid=1473261651577415&set=pcb.1473263894910524">27 tháng 11, 2026 lúc 09:52</a>
+              <div data-ad-rendering-role="story_message">CHÀO MỪNG NGÀY VĂN HÓA VIỆT NAM 24/11 TẠI ĐẠI VIỆT SÀI GÒN!</div>
+              <div role="button" aria-label="Bày tỏ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+                <span data-ad-rendering-role="like_button">4</span>
+              </div>
+              <div role="button" aria-label="Bình luận về bài viết của Trường CĐ Đại Việt Sài Gòn, 2 bình luận">2</div>
+              <div role="button" aria-label="Chia sẻ bài viết của Trường CĐ Đại Việt Sài Gòn"></div>
+              <div role="button" aria-label="Thích: 3 người"></div>
+              <div role="button" aria-label="Yêu thích: 1 người"></div>
+            </div>
+
+            <div aria-posinset="2">
+              <div data-ad-rendering-role="profile_name">
+                <a href="https://www.facebook.com/truongcddaivietsaigon?__cft__[0]=xyz">Trường CĐ Đại Việt Sài Gòn</a>
+              </div>
+              <a href="https://www.facebook.com/truongcddaivietsaigon/posts/pfbid0alreadyLove">26 tháng 11, 2026</a>
+              <div data-ad-rendering-role="story_message">Bài viết đã thả cảm xúc Yêu thích.</div>
+              <div role="button" aria-label="Gỡ cảm xúc Yêu thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+                <span data-ad-rendering-role="like_button">10</span>
+              </div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+
+    // Page name must resolve to "Trường CĐ Đại Việt Sài Gòn", NOT "Thông báo" or "(1) Facebook"
+    const page = adapter.detectPage(doc, 'https://www.facebook.com/truongcddaivietsaigon');
+    expect(page.isSupportedFanpage).toBe(true);
+    expect(page.pageName).toBe('Trường CĐ Đại Việt Sài Gòn');
+
+    const scan = adapter.scanVisiblePosts(
+      doc,
+      {
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon',
+        pageSlug: 'truongcddaivietsaigon',
+        pageName: page.pageName,
+      },
+      refNow,
+      'Asia/Ho_Chi_Minh',
+    );
+
+    expect(scan.posts).toHaveLength(2);
+    // Post 1: extracted pcb post ID + detected NONE (not UNKNOWN, not confused by "Yêu thích: 1 người")
+    expect(scan.posts[0]?.facebookPostId).toBe('1473263894910524');
+    expect(scan.posts[0]?.canonicalUrl).toBe(
+      'https://www.facebook.com/truongcddaivietsaigon/posts/1473263894910524',
+    );
+    expect(scan.posts[0]?.reaction).toBe(ReactionType.NONE);
+
+    // Post 2: detected LOVE ("Gỡ cảm xúc Yêu thích...") -> protected ALREADY_REACTED
+    expect(scan.posts[1]?.reaction).toBe(ReactionType.LOVE);
+
+    // Clicking Post 1's Like button updates aria-label -> verified LIKED
+    const btn1 = doc.querySelector<HTMLElement>(
+      '[aria-posinset="1"] [role="button"][aria-label*="Bày tỏ cảm xúc Thích"]',
+    )!;
+    btn1.addEventListener('click', () => {
+      btn1.setAttribute(
+        'aria-label',
+        'Gỡ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn',
+      );
+      btn1.querySelector('[data-ad-rendering-role="like_button"]')!.textContent = '5';
+    });
+
+    const likeResult = await adapter.confirmPostLike(
+      doc,
+      {
+        facebookPostId: '1473263894910524',
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon/posts/1473263894910524',
+        contentPreview: 'CHÀO MỪNG NGÀY VĂN HÓA VIỆT NAM 24/11 TẠI ĐẠI VIỆT SÀI GÒN!',
+      },
+      200,
+      50,
+    );
+    expect(likeResult.verified).toBe(true);
+    expect(likeResult.verifiedReaction).toBe(ReactionType.LIKE);
+  });
 });

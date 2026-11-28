@@ -106,7 +106,7 @@ export class FacebookPostDetector {
         continue;
       }
 
-      const linkInfo = this.extractPostLink(article);
+      const linkInfo = this.extractPostLink(article, effectiveTarget.pageSlug);
       const dateInfo = this.dateParser.extractFromPostElement(article, referenceNowUtc, timezone);
       const reactionInfo = this.reactionDetector.detectFromPostElement(article);
       const contentPreview = this.extractContentPreview(article);
@@ -413,7 +413,7 @@ export class FacebookPostDetector {
     return null;
   }
 
-  private extractPostLink(article: Element) {
+  private extractPostLink(article: Element, pageSlug?: string) {
     const links = Array.from(article.querySelectorAll<HTMLAnchorElement>(FACEBOOK_SELECTORS.postTimestampLink));
     let fallbackParsed: ReturnType<FacebookLinkParser['parsePostHref']> = null;
 
@@ -424,10 +424,25 @@ export class FacebookPostDetector {
       if (!href || /\/stories\//i.test(href) || /[?&]comment_id=/i.test(href)) continue;
       const parsed = this.linkParser.parsePostHref(href);
       if (!parsed?.canonicalUrl) continue;
-      // Prefer direct post / permalink / reel / video links over photo links when both exist
+
+      // Prefer direct post / permalink / reel / video links
       if (parsed.facebookPostId && /\/(posts|reel|reels|videos)\/|permalink\.php|story_fbid=/i.test(parsed.canonicalUrl)) {
         return parsed;
       }
+
+      // Extract parent post ID from multi-photo set=pcb.<postId> parameter when present
+      const pcbMatch = parsed.canonicalUrl.match(/[?&]set=pcb\.(\d+)/i);
+      if (pcbMatch?.[1]) {
+        const postId = pcbMatch[1];
+        return {
+          ...parsed,
+          facebookPostId: postId,
+          canonicalUrl: pageSlug
+            ? `https://www.facebook.com/${pageSlug}/posts/${postId}`
+            : parsed.canonicalUrl,
+        };
+      }
+
       if (!fallbackParsed) {
         fallbackParsed = parsed;
       }
@@ -452,11 +467,13 @@ export class FacebookPostDetector {
       const parentEl = node.parentElement;
       if (
         parentEl &&
+        parentEl.getAttribute('aria-hidden') !== 'true' &&
         !parentEl.closest(FACEBOOK_SELECTORS.commentContainers) &&
         !parentEl.closest(FACEBOOK_SELECTORS.postActionBar)
       ) {
         const text = node.textContent?.trim();
-        if (text) {
+        // Skip Facebook Comet anti-scraper decoy text ("FacebookFacebookFacebook...")
+        if (text && !/^(facebook){3,}$/i.test(text)) {
           parts.push(text);
           len += text.length + 1;
         }

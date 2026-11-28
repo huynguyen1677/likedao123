@@ -83,6 +83,7 @@ export const RuntimeMessageSchema = z.discriminatedUnion('type', [
       postId: z.string().min(1),
       facebookPostId: z.string().optional(),
       canonicalUrl: z.string().optional(),
+      contentPreview: z.string().optional(),
     }),
   }),
   BaseEnvelope.extend({
@@ -91,6 +92,7 @@ export const RuntimeMessageSchema = z.discriminatedUnion('type', [
       postId: z.string().min(1),
       facebookPostId: z.string().optional(),
       canonicalUrl: z.string().optional(),
+      contentPreview: z.string().optional(),
       userConfirmed: z.literal(true),
     }),
   }),

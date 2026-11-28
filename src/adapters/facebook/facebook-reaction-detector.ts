@@ -14,8 +14,7 @@ const REMOVE_REACTION_PATTERNS: Array<{ type: ReactionType; patterns: RegExp[] }
     patterns: [
       /\bremove love\b/i,
       /\bchange love\b/i,
-      /\bgỡ yêu thích\b/i,
-      /\bbỏ yêu thích\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?yêu thích\b/i,
       /^love$/i,
       /^yêu thích$/i,
     ],
@@ -25,27 +24,35 @@ const REMOVE_REACTION_PATTERNS: Array<{ type: ReactionType; patterns: RegExp[] }
     patterns: [
       /\bremove care\b/i,
       /\bchange care\b/i,
-      /\bgỡ thương thương\b/i,
-      /\bbỏ thương thương\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?thương thương\b/i,
       /^care$/i,
       /^thương thương$/i,
     ],
   },
   {
     type: ReactionType.HAHA,
-    patterns: [/\bremove haha\b/i, /\bchange haha\b/i, /\bgỡ haha\b/i, /\bbỏ haha\b/i, /^haha$/i],
+    patterns: [
+      /\bremove haha\b/i,
+      /\bchange haha\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?haha\b/i,
+      /^haha$/i,
+    ],
   },
   {
     type: ReactionType.WOW,
-    patterns: [/\bremove wow\b/i, /\bchange wow\b/i, /\bgỡ wow\b/i, /\bbỏ wow\b/i, /^wow$/i],
+    patterns: [
+      /\bremove wow\b/i,
+      /\bchange wow\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?wow\b/i,
+      /^wow$/i,
+    ],
   },
   {
     type: ReactionType.SAD,
     patterns: [
       /\bremove sad\b/i,
       /\bchange sad\b/i,
-      /\bgỡ buồn\b/i,
-      /\bbỏ buồn\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?buồn\b/i,
       /^sad$/i,
       /^buồn$/i,
     ],
@@ -55,8 +62,7 @@ const REMOVE_REACTION_PATTERNS: Array<{ type: ReactionType; patterns: RegExp[] }
     patterns: [
       /\bremove angry\b/i,
       /\bchange angry\b/i,
-      /\bgỡ phẫn nộ\b/i,
-      /\bbỏ phẫn nộ\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?phẫn nộ\b/i,
       /^angry$/i,
       /^phẫn nộ$/i,
     ],
@@ -68,15 +74,23 @@ const REMOVE_REACTION_PATTERNS: Array<{ type: ReactionType; patterns: RegExp[] }
       /\bchange like\b/i,
       /\bunlike\b/i,
       /\bliked\b/i,
-      /\bbỏ thích\b/i,
-      /\bgỡ thích\b/i,
+      /\b(gỡ|bỏ|thay đổi|đã bày tỏ)\s+(cảm xúc\s+)?thích\b/i,
       /\bđã thích\b/i,
-      /\bthay đổi cảm xúc thích\b/i,
     ],
   },
 ];
 
-const UNREACTED_LIKE_PATTERNS = [/^like$/i, /^thích$/i];
+// Unreacted Like button labels across legacy & Comet 2026 (VI & EN)
+// e.g. "Thích", "Like", "Bày tỏ cảm xúc Thích về bài viết của ...", "React Like to ...", "Like <Page>'s post"
+const UNREACTED_LIKE_PATTERNS = [
+  /^like$/i,
+  /^thích$/i,
+  /^bày tỏ cảm xúc thích\b/i,
+  /^thả cảm xúc thích\b/i,
+  /^react\s+like\b/i,
+  /^like\s+.+'s\s+post\b/i,
+  /^like\s+this\s+post\b/i,
+];
 
 // Patterns that indicate reaction counts / summary badges rather than the current user's action button
 const REACTION_COUNT_PATTERNS = [
@@ -102,27 +116,34 @@ function isInsideCommentOrNestedArticle(el: Element, postRoot: Element): boolean
   return false;
 }
 
-function isReactionSummaryControl(label: string, text: string): boolean {
+function isReactionSummaryControl(label: string, text: string, isDirectLikeRoleButton: boolean): boolean {
+  // Facebook Comet 2026 puts the reaction counter (e.g. "4", "16") inside the actual like_button text;
+  // never treat an explicit like_button marker as a summary badge.
+  if (isDirectLikeRoleButton) {
+    return REACTION_COUNT_PATTERNS.some((re) => re.test(label));
+  }
   const combined = `${label} ${text}`.trim();
   return REACTION_COUNT_PATTERNS.some((re) => re.test(combined));
+}
+
+function isFacebookBlueRgb(colorStr: string): boolean {
+  const m = colorStr.match(/rgb\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+  if (!m) return false;
+  const r = Number(m[1]);
+  const g = Number(m[2]);
+  const b = Number(m[3]);
+  return b >= 180 && r <= 95 && b - r >= 100 && g >= 70;
 }
 
 function hasActiveFacebookBlueAccent(btn: HTMLElement): boolean {
   try {
     const win = btn.ownerDocument.defaultView;
     if (!win || typeof win.getComputedStyle !== 'function') return false;
-    const targets: Element[] = [btn, ...Array.from(btn.querySelectorAll('span, i, svg')).slice(0, 6)];
+    const targets: Element[] = [btn, ...Array.from(btn.querySelectorAll('span, i, svg, path')).slice(0, 8)];
     for (const el of targets) {
-      const color = win.getComputedStyle(el).color ?? '';
-      // Parse rgb(r, g, b) — Facebook active Like blue has high B (>180), low R (<90)
-      const m = color.match(/rgb\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
-      if (m) {
-        const r = Number(m[1]);
-        const g = Number(m[2]);
-        const b = Number(m[3]);
-        if (b >= 180 && r <= 95 && b - r >= 100 && g >= 70) {
-          return true;
-        }
+      const cs = win.getComputedStyle(el);
+      if (isFacebookBlueRgb(cs.color ?? '') || isFacebookBlueRgb(cs.fill ?? '')) {
+        return true;
       }
     }
   } catch {
@@ -137,7 +158,7 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
   const ariaPressed = btn.getAttribute('aria-pressed');
   const dataReaction = btn.getAttribute('data-ffa-reaction')?.toUpperCase();
 
-  if (isReactionSummaryControl(ariaLabel, text)) return null;
+  if (isReactionSummaryControl(ariaLabel, text, isDirectLikeRoleButton)) return null;
 
   // 1. Explicit semantic attribute (fixture/adapter)
   if (dataReaction && dataReaction in ReactionType) {
@@ -159,7 +180,7 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
     if (matchedLabel || matchedTextOnActiveOrRole) {
       if (
         entry.type !== ReactionType.LIKE &&
-        !/remove|change|gỡ|bỏ/i.test(ariaLabel) &&
+        !/remove|change|gỡ|bỏ|thay đổi|đã bày tỏ/i.test(ariaLabel) &&
         ariaPressed === 'false' &&
         !isDirectLikeRoleButton
       ) {
@@ -173,11 +194,11 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
     }
   }
 
-  // 3. Check Like / Thích action button (including Comet buttons where aria-label is null and text is "Like"/"Thích")
+  // 3. Check Like / Thích action button (legacy + Comet 2026 "Bày tỏ cảm xúc Thích về bài viết của ...")
   const isLikeLabel = UNREACTED_LIKE_PATTERNS.some(
     (p) => (ariaLabel.length > 0 && p.test(ariaLabel)) || (text.length > 0 && p.test(text)),
   );
-  if (isLikeLabel) {
+  if (isLikeLabel || isDirectLikeRoleButton) {
     if (ariaPressed === 'true') {
       return {
         reaction: ReactionType.LIKE,
@@ -185,7 +206,7 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
         confidence: 'HIGH',
       };
     }
-    // Secondary signal ONLY when Facebook Comet omits aria-pressed & uses plain "Like"/"Thích"
+    // Secondary signal ONLY when Facebook Comet omits aria-pressed & active aria-label
     if (ariaPressed === null && hasActiveFacebookBlueAccent(btn)) {
       return {
         reaction: ReactionType.LIKE,
@@ -193,7 +214,7 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
         confidence: 'HIGH',
       };
     }
-    if (ariaPressed === 'false' || ariaPressed === null) {
+    if (isLikeLabel && (ariaPressed === 'false' || ariaPressed === null)) {
       return {
         reaction: ReactionType.NONE,
         actionButton: btn,
@@ -224,11 +245,11 @@ function isSiblingOfCommentOrShareAction(btn: HTMLElement, postRoot: Element): b
 
 /**
  * Independent Reaction Detector module.
- * Supports both legacy ARIA-labeled buttons and Facebook Comet 2026 buttons
- * (including data-ad-rendering-role="like_button" and aria-label=null text="Like"/"Thích").
- * Never gets trapped by Facebook's reaction-summary [role="toolbar"] (e.g. "Like: 3 people"),
- * never confuses post reaction counts with the user's own reaction,
- * and strictly excludes comment Like buttons.
+ * Supports legacy ARIA-labeled buttons and Facebook Comet 2026 logged-in buttons:
+ * - data-ad-rendering-role="like_button"
+ * - aria-label="Bày tỏ cảm xúc Thích về bài viết của ..." with numeric count text ("4")
+ * - Never gets trapped by reaction-summary [role="toolbar"] ("Thích: 3 người", "Like: 3 people")
+ * - Strictly excludes comment Like buttons.
  */
 export class FacebookReactionDetector {
   detectFromPostElement(postEl: Element): ReactionDetectionResult {
@@ -236,13 +257,15 @@ export class FacebookReactionDetector {
     const cometLikeMarkers = Array.from(postEl.querySelectorAll(FACEBOOK_SELECTORS.likeButtonRole));
     for (const marker of cometLikeMarkers) {
       if (isInsideCommentOrNestedArticle(marker, postEl)) continue;
-      const btn = marker.closest<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons);
+      const btn =
+        marker.closest<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons) ??
+        (marker instanceof HTMLElement ? marker : null);
       if (!btn || isInsideCommentOrNestedArticle(btn, postEl)) continue;
       const res = classifyButton(btn, true);
       if (res) return res;
     }
 
-    // Pass 2: Explicit post-actions container (fixtures or semantic containers), falling through if empty/summary-only
+    // Pass 2: Explicit post-actions container (fixtures or semantic containers)
     const explicitActionBars = Array.from(postEl.querySelectorAll('[data-ffa-role="post-actions"]'));
     for (const bar of explicitActionBars) {
       if (isInsideCommentOrNestedArticle(bar, postEl)) continue;
@@ -255,7 +278,6 @@ export class FacebookReactionDetector {
     }
 
     // Pass 3: All non-comment buttons across the entire post element
-    // (Never restricted to the first [role="toolbar"], which on Facebook Comet is often the reaction-count summary bar!)
     const allButtons = Array.from(
       postEl.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons),
     ).filter((btn) => !isInsideCommentOrNestedArticle(btn, postEl));

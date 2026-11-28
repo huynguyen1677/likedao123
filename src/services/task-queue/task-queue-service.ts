@@ -412,17 +412,29 @@ export class TaskQueueService {
     const post = this.activeTask.posts.find((p) => p.id === postId);
     if (!post) throw new Error('Không tìm thấy bài viết.');
 
-    const targetUrl = post.canonicalUrl ?? post.originalUrl;
+    const fanpage = this.activeTask.fanpages.find((f) => f.id === post.fanpageId);
+    const targetUrl = post.canonicalUrl ?? post.originalUrl ?? fanpage?.canonicalUrl;
     if (!targetUrl) {
       throw Object.assign(new Error('Bài viết thiếu đường dẫn để xác minh.'), {
         code: ErrorCode.POST_NOT_FOUND,
       });
     }
 
-    const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
-    await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
+    // If managed tab is already open on Facebook and contains this post, check in-place first without forcing navigation
+    let check: PostPreCheckBridgeResult | null = null;
+    const currentTabCheck = await this.tabManager.verifyManagedTabStillValid(true);
+    if (currentTabCheck.ok && currentTabCheck.tab) {
+      const inPlace = await this.bridge.preCheckPost(currentTabCheck.tab.id, post);
+      if (inPlace.ok && inPlace.found) {
+        check = inPlace;
+      }
+    }
 
-    const check = await this.bridge.preCheckPost(tab.id, post);
+    if (!check) {
+      const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
+      await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
+      check = await this.bridge.preCheckPost(tab.id, post);
+    }
     if (!check.ok || !check.found) {
       const updated = this.patchPost(post.id, {
         errorCode: check.errorCode ?? ErrorCode.POST_NOT_FOUND,
@@ -464,16 +476,31 @@ export class TaskQueueService {
       throw new Error(`Bài viết đang ở trạng thái ${post.status}, không thể xác nhận Like.`);
     }
 
-    const targetUrl = post.canonicalUrl ?? post.originalUrl;
+    const fanpage = this.activeTask.fanpages.find((f) => f.id === post.fanpageId);
+    const targetUrl = post.canonicalUrl ?? post.originalUrl ?? fanpage?.canonicalUrl;
     if (!targetUrl) {
       throw Object.assign(new Error('Thiếu đường dẫn bài viết.'), { code: ErrorCode.POST_NOT_FOUND });
     }
 
-    const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
-    await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
+    // Try locating the post directly on the currently open managed Facebook tab first (instant, no reload)
+    let activeTabId: number | undefined;
+    let pre: PostPreCheckBridgeResult | null = null;
+    const currentTabCheck = await this.tabManager.verifyManagedTabStillValid(true);
+    if (currentTabCheck.ok && currentTabCheck.tab) {
+      const inPlace = await this.bridge.preCheckPost(currentTabCheck.tab.id, post);
+      if (inPlace.ok && inPlace.found) {
+        activeTabId = currentTabCheck.tab.id;
+        pre = inPlace;
+      }
+    }
 
-    // Pre-check immediately before clicking
-    const pre = await this.bridge.preCheckPost(tab.id, post);
+    if (!pre || activeTabId === undefined) {
+      const tab = await this.tabManager.ensureManagedTabForUrl(targetUrl, true);
+      await this.tabManager.waitForTabComplete(tab.id, 15_000, 250, targetUrl);
+      activeTabId = tab.id;
+      pre = await this.bridge.preCheckPost(tab.id, post);
+    }
+
     if (!pre.ok || !pre.found) {
       const updated = this.patchPost(post.id, {
         errorCode: pre.errorCode ?? ErrorCode.POST_NOT_FOUND,
@@ -492,7 +519,7 @@ export class TaskQueueService {
     }
 
     // Trigger user-confirmed Like and verify post-interaction DOM state
-    const exec = await this.bridge.confirmLikePost(tab.id, post);
+    const exec = await this.bridge.confirmLikePost(activeTabId, post);
     const verifiedPost = applyPostInteractionVerification(post, exec.verifiedReaction);
     const finalPost = this.replacePost({
       ...verifiedPost,

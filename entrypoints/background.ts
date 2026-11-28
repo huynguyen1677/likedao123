@@ -100,6 +100,7 @@ export default defineBackground(() => {
         postId: post.id,
         facebookPostId: post.facebookPostId,
         canonicalUrl: post.canonicalUrl,
+        contentPreview: post.contentPreview,
       });
       const res = await sendTabMessageReliable<PostPreCheckBridgeResult>(tabId, msg);
       if (!res.ok || !res.data) {
@@ -120,6 +121,7 @@ export default defineBackground(() => {
         postId: post.id,
         facebookPostId: post.facebookPostId,
         canonicalUrl: post.canonicalUrl,
+        contentPreview: post.contentPreview,
         userConfirmed: true,
       });
       const res = await sendTabMessageReliable<PostConfirmLikeBridgeResult>(tabId, msg, 20_000);

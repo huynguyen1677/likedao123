@@ -133,6 +133,7 @@ export default defineContentScript({
               const pre = await adapter.preCheckPostInteractionAsync(document, {
                 facebookPostId: msg.payload.facebookPostId,
                 canonicalUrl: msg.payload.canonicalUrl,
+                contentPreview: msg.payload.contentPreview,
                 currentUrl: window.location.href,
               });
               sendResponse({
@@ -154,6 +155,7 @@ export default defineContentScript({
               const res = await adapter.confirmPostLike(document, {
                 facebookPostId: msg.payload.facebookPostId,
                 canonicalUrl: msg.payload.canonicalUrl,
+                contentPreview: msg.payload.contentPreview,
                 currentUrl: window.location.href,
               });
               sendResponse({

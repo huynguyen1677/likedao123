@@ -6,6 +6,7 @@ export interface PostLocatorQuery {
   facebookPostId?: string;
   canonicalUrl?: string;
   currentUrl?: string;
+  contentPreview?: string;
 }
 
 function isUrlMatchingPost(rawUrl: string | undefined, query: PostLocatorQuery): boolean {
@@ -110,6 +111,23 @@ export class FacebookPostLocator {
       const main = doc.querySelector<HTMLElement>(FACEBOOK_SELECTORS.mainRegion);
       if (main && main.querySelector(FACEBOOK_SELECTORS.reactionButtons)) {
         return main;
+      }
+    }
+
+    // Pass 3: Safe fallback on Fanpage feed for posts where Comet deferred populating permalink hrefs
+    // (only matches when an article's story message clearly contains a distinctive prefix of contentPreview)
+    const snippet = query.contentPreview?.replace(/…$/, '').trim();
+    if (snippet && snippet.length >= 24) {
+      const probe = snippet.slice(0, 48).toLowerCase();
+      for (const article of articles) {
+        if (article.matches(FACEBOOK_SELECTORS.commentContainers)) continue;
+        const parentArticle = article.parentElement?.closest(FACEBOOK_SELECTORS.articleNodes);
+        if (parentArticle && parentArticle !== article) continue;
+        const msgEl = article.querySelector(FACEBOOK_SELECTORS.postMessage);
+        const text = (msgEl?.textContent ?? article.textContent ?? '').replace(/\s+/g, ' ').toLowerCase();
+        if (text.includes(probe)) {
+          return article;
+        }
       }
     }
 

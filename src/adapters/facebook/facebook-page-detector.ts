@@ -78,7 +78,7 @@ export class FacebookPageDetector {
       };
     }
 
-    // Scope <h1> lookup inside [role="main"] first so we NEVER pick up top-navbar headings like "Thông báo" / "Notifications"
+    // Scope heading lookup inside [role="main"] first so we NEVER pick up top-navbar headings like "Thông báo" / "Notifications"
     const IGNORED_HEADINGS = new Set([
       'thông báo',
       'notifications',
@@ -87,34 +87,57 @@ export class FacebookPageDetector {
       'messenger',
       'bài viết',
       'posts',
+      'chi tiết',
+      'details',
+      'liên kết',
+      'links',
+      'đáng chú ý',
+      'featured',
+      'giới thiệu',
+      'intro',
+      'ảnh',
+      'photos',
+      'video',
+      'videos',
+      'reels',
     ]);
 
-    const headingCandidates = [
-      ...(mainEl ? Array.from(mainEl.querySelectorAll(FACEBOOK_SELECTORS.pageHeading)) : []),
-      ...Array.from(doc.querySelectorAll(FACEBOOK_SELECTORS.pageHeading)),
-    ];
-
-    let headingText: string | undefined;
-    for (const h of headingCandidates) {
-      const cleaned = sanitizePlainText(h.textContent, 160);
-      if (cleaned && !IGNORED_HEADINGS.has(cleaned.toLowerCase())) {
-        headingText = cleaned;
-        break;
+    const findValidHeading = (elements: Element[]): string | undefined => {
+      for (const el of elements) {
+        const cleaned = sanitizePlainText(el.textContent, 160);
+        if (cleaned && !IGNORED_HEADINGS.has(cleaned.toLowerCase())) {
+          return cleaned;
+        }
       }
-    }
+      return undefined;
+    };
 
-    const titleFallback = sanitizePlainText(
-      doc.title.replace(/\s*\|\s*Facebook.*$/i, '').split('|')[0],
-      160,
-    );
+    // 1. Main <h1> (public/classic Comet)
+    const mainH1 = mainEl ? findValidHeading(Array.from(mainEl.querySelectorAll('h1'))) : undefined;
+    // 2. Main [data-ad-rendering-role="profile_name"] (logged-in Comet 2026 Fanpage header/posts)
+    const profileNameText = mainEl
+      ? findValidHeading(Array.from(mainEl.querySelectorAll('[data-ad-rendering-role="profile_name"]')))
+      : undefined;
+    // 3. Main <h2> excluding section headings ("Chi tiết", "Liên kết", "Đáng chú ý", "Bài viết")
+    const mainH2 = mainEl ? findValidHeading(Array.from(mainEl.querySelectorAll('h2'))) : undefined;
+    // 4. Document <h1> fallback excluding navbar headings
+    const docH1 = findValidHeading(Array.from(doc.querySelectorAll('h1')));
+
+    const rawTitle = doc.title.replace(/^\(\d+\)\s*/, '').replace(/\s*\|\s*Facebook.*$/i, '').split('|')[0];
+    const titleFallback = sanitizePlainText(rawTitle, 160);
+    const usableTitle =
+      titleFallback && !IGNORED_HEADINGS.has(titleFallback.toLowerCase()) ? titleFallback : undefined;
 
     const pageName =
-      headingText ??
+      mainH1 ??
+      profileNameText ??
+      mainH2 ??
+      docH1 ??
       sanitizePlainText(
         doc.querySelector('[data-ffa-page-name]')?.getAttribute('data-ffa-page-name'),
         160,
       ) ??
-      (titleFallback || undefined);
+      usableTitle;
 
     const facebookPageId =
       doc.querySelector('[data-ffa-page-id]')?.getAttribute('data-ffa-page-id') ??

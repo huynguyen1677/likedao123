@@ -1,5 +1,5 @@
 import type { RawDiscoveredPost } from '../../domain/entities';
-import { PostType, ScanCoverage } from '../../domain/enums';
+import { ErrorCode, PostType, ReactionType, ScanCoverage } from '../../domain/enums';
 import { normalizeFacebookUrl } from '../../domain/rules/link-rules';
 import { sanitizePlainText } from '../../utils';
 import { FacebookDateParser } from './facebook-date-parser';
@@ -18,6 +18,8 @@ export interface PostScanResult {
   scanCoverage: ScanCoverage;
   skippedNoiseCount: number;
   scrollStepsExecuted?: number;
+  haltedErrorCode?: ErrorCode;
+  haltedReason?: string;
 }
 
 export interface TargetFanpageContext {
@@ -36,6 +38,9 @@ export interface ProgressiveScrollScanOptions {
   scrollDelayMs?: number;
   initialWaitMs?: number;
   consecutiveOlderStopThreshold?: number;
+  autoLikeInPlace?: boolean;
+  actionDelayMs?: number;
+  verifyLikeTimeoutMs?: number;
 }
 
 function normalizePageTitleName(name: string | undefined): string {
@@ -145,8 +150,10 @@ export class FacebookPostDetector {
 
   /**
    * Waits for Facebook Comet SPA feed to hydrate, then progressively scrolls and
-   * accumulates posts across virtualized DOM passes so posts are not missed when
-   * only 1-3 articles render initially.
+   * accumulates posts across virtualized DOM passes.
+   * When `autoLikeInPlace` is enabled, likes eligible in-range unreacted posts directly
+   * while they are live in the feed DOM (eliminating virtualized POST_NOT_FOUND and
+   * Photo/Reel navigation issues), with fixed pacing and strict reaction safety checks.
    */
   async scanWithProgressiveScroll(
     doc: Document,
@@ -160,7 +167,11 @@ export class FacebookPostDetector {
     const scrollDelayMs = options.scrollDelayMs ?? 1000;
     const initialWaitMs = options.initialWaitMs ?? 4000;
     const consecutiveOlderStopThreshold = options.consecutiveOlderStopThreshold ?? 5;
+    const autoLikeInPlace = options.autoLikeInPlace ?? false;
+    const actionDelayMs = options.actionDelayMs ?? 2000;
+    const verifyLikeTimeoutMs = options.verifyLikeTimeoutMs ?? 2000;
     const startUtcMs = options.startUtc ? Date.parse(options.startUtc) : Number.NaN;
+    const endUtcMs = options.endUtc ? Date.parse(options.endUtc) : Number.NaN;
 
     // 1. Wait for at least one non-skeleton post to hydrate on Comet SPA
     const waitDeadline = Date.now() + initialWaitMs;
@@ -175,29 +186,155 @@ export class FacebookPostDetector {
     let consecutiveNoGrowth = 0;
     let scrollStepsExecuted = 0;
     let reachedEndOfFeed = false;
+    let likesPerformedInSession = 0;
+    let haltedErrorCode: ErrorCode | undefined;
+    let haltedReason: string | undefined;
 
-    const collectCurrentPass = (): { addedCount: number; nonPinnedOlderStreak: number; endOfFeed: boolean } => {
-      const pass = this.scanDocument(doc, target, referenceNowUtc, timezone);
-      totalSkippedNoise += pass.skippedNoiseCount;
+    const isTimestampInRange = (iso: string | undefined): boolean => {
+      if (!iso) return false;
+      const ts = Date.parse(iso);
+      if (Number.isNaN(ts)) return false;
+      if (!Number.isNaN(startUtcMs) && ts < startUtcMs) return false;
+      if (!Number.isNaN(endUtcMs) && ts > endUtcMs) return false;
+      return true;
+    };
+
+    const collectAndOptionallyLikePass = async (): Promise<{
+      addedCount: number;
+      nonPinnedOlderStreak: number;
+      endOfFeed: boolean;
+      halted: boolean;
+    }> => {
+      const rawNodes = Array.from(doc.querySelectorAll(FACEBOOK_SELECTORS.articleNodes));
+      const seenEls = new Set<Element>();
+      const liveUrlSlug = this.extractSlugFromUrl(doc.location?.href);
+      const effectiveTarget: TargetFanpageContext = {
+        ...target,
+        pageSlug: target.pageSlug ?? liveUrlSlug,
+      };
 
       let addedCount = 0;
-      let nonPinnedOlderStreak = 0;
 
-      for (const post of pass.posts) {
+      for (const article of rawNodes) {
+        if (seenEls.has(article)) continue;
+        seenEls.add(article);
+
+        if (this.isEmptySkeleton(article) || this.isNestedOrCommentArticle(article) || this.isSponsoredOrSuggested(article)) {
+          totalSkippedNoise++;
+          continue;
+        }
+
+        const belongsToTarget = this.verifyTargetFanpageOwnership(article, effectiveTarget, liveUrlSlug);
+        if (belongsToTarget === false) {
+          totalSkippedNoise++;
+          continue;
+        }
+
+        const linkInfo = this.extractPostLink(article, effectiveTarget.pageSlug);
+        const dateInfo = this.dateParser.extractFromPostElement(article, referenceNowUtc, timezone);
+        const reactionInfo = this.reactionDetector.detectFromPostElement(article);
+        const contentPreview = this.extractContentPreview(article);
+        const isPinned = this.detectPinned(article);
+        const postType = this.detectPostType(article, linkInfo?.canonicalUrl);
+
+        if (!linkInfo && !dateInfo.parsed.publishedAt && !contentPreview) {
+          totalSkippedNoise++;
+          continue;
+        }
+
+        const post: RawDiscoveredPost = {
+          facebookPostId:
+            article.getAttribute('data-ffa-post-id') ?? linkInfo?.facebookPostId ?? undefined,
+          originalUrl: linkInfo?.originalUrl,
+          canonicalUrl: linkInfo?.canonicalUrl,
+          contentPreview,
+          rawDateText: dateInfo.rawDateText,
+          isoTimestamp: dateInfo.isoTimestamp ?? dateInfo.parsed.publishedAt,
+          unixTimestamp: dateInfo.unixTimestamp,
+          postType,
+          isPinned,
+          reaction: reactionInfo.reaction,
+          belongsToTargetFanpage: belongsToTarget,
+        };
+
         const key = this.buildAccumulationKey(post);
-        if (!accumulated.has(key)) {
-          accumulated.set(key, post);
+        const alreadySeen = accumulated.has(key);
+
+        if (!alreadySeen) {
           addedCount++;
+          accumulated.set(key, post);
         } else {
-          // Upgrade existing entry if a later pass resolved missing fields (e.g. date/link after hydration)
           const existing = accumulated.get(key)!;
           if (!existing.isoTimestamp && post.isoTimestamp) {
             accumulated.set(key, { ...existing, ...post });
+          }
+          // Never re-attempt auto-like on an already processed post
+          continue;
+        }
+
+        // In-place sequential auto-like on live feed DOM for eligible posts
+        if (
+          autoLikeInPlace &&
+          post.belongsToTargetFanpage === true &&
+          isTimestampInRange(post.isoTimestamp) &&
+          post.reaction === ReactionType.NONE &&
+          reactionInfo.actionButton
+        ) {
+          // Session & restriction check before every Like
+          const session = this.sessionDetector.detect(doc, doc.location?.href);
+          if (!session.isAuthenticated || session.hasPlatformRestriction) {
+            haltedErrorCode = session.errorCode ?? ErrorCode.PLATFORM_RESTRICTION;
+            haltedReason = session.reason;
+            return { addedCount, nonPinnedOlderStreak: 0, endOfFeed: false, halted: true };
+          }
+
+          // Fixed pacing cooldown between consecutive Like actions
+          if (likesPerformedInSession > 0 && actionDelayMs > 0) {
+            await this.sleep(actionDelayMs);
+          }
+
+          // Re-verify reaction immediately before clicking (never unlike, never overwrite other reactions)
+          const beforeClick = this.reactionDetector.detectFromPostElement(article);
+          if (beforeClick.reaction === ReactionType.NONE && beforeClick.actionButton) {
+            if (typeof article.scrollIntoView === 'function') {
+              try {
+                article.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+              } catch {
+                // ignore
+              }
+            }
+            if (typeof beforeClick.actionButton.focus === 'function') {
+              beforeClick.actionButton.focus();
+            }
+            beforeClick.actionButton.click();
+            likesPerformedInSession++;
+
+            // Poll to verify actual LIKE state committed on this live post element
+            const pollInterval = Math.min(250, Math.max(10, verifyLikeTimeoutMs));
+            const verifyDeadline = Date.now() + Math.max(0, verifyLikeTimeoutMs);
+            let verifiedReaction: ReactionType = ReactionType.NONE;
+            do {
+              if (verifyLikeTimeoutMs > 0) await this.sleep(pollInterval);
+              const afterClick = this.reactionDetector.detectFromPostElement(article);
+              verifiedReaction = afterClick.reaction;
+              if (verifiedReaction === ReactionType.LIKE) break;
+            } while (Date.now() < verifyDeadline);
+
+            accumulated.set(key, {
+              ...post,
+              reaction: verifiedReaction,
+              autoLikeAttempted: true,
+              autoLikeVerified: verifiedReaction === ReactionType.LIKE,
+            });
+          } else {
+            // Reaction changed before click (e.g. already LIKE or LOVE) — preserve it safely
+            accumulated.set(key, { ...post, reaction: beforeClick.reaction });
           }
         }
       }
 
       // Evaluate trailing older streak across accumulated non-pinned posts
+      let nonPinnedOlderStreak = 0;
       if (!Number.isNaN(startUtcMs)) {
         const allValues = Array.from(accumulated.values());
         for (let i = allValues.length - 1; i >= 0; i--) {
@@ -213,14 +350,21 @@ export class FacebookPostDetector {
         }
       }
 
-      return {
-        addedCount,
-        nonPinnedOlderStreak,
-        endOfFeed: pass.scanCoverage === ScanCoverage.VERIFIED_COMPLETE,
-      };
+      const endOfFeed = Boolean(doc.querySelector('[data-ffa-end-of-feed="true"]'));
+      return { addedCount, nonPinnedOlderStreak, endOfFeed, halted: false };
     };
 
-    const firstPass = collectCurrentPass();
+    const firstPass = await collectAndOptionallyLikePass();
+    if (firstPass.halted) {
+      return {
+        posts: Array.from(accumulated.values()),
+        scanCoverage: ScanCoverage.OBSERVED_ONLY,
+        skippedNoiseCount: totalSkippedNoise,
+        scrollStepsExecuted,
+        haltedErrorCode,
+        haltedReason,
+      };
+    }
     if (firstPass.endOfFeed) {
       reachedEndOfFeed = true;
     }
@@ -228,25 +372,25 @@ export class FacebookPostDetector {
     let lastScrollHeight = doc.documentElement?.scrollHeight ?? 0;
 
     for (let step = 0; step < maxScrollSteps && !reachedEndOfFeed; step++) {
-      // Stop immediately if Facebook triggers login wall or platform restriction mid-scroll
       const session = this.sessionDetector.detect(doc, doc.location?.href);
       if (!session.isAuthenticated || session.hasPlatformRestriction) {
+        haltedErrorCode = session.errorCode ?? ErrorCode.PLATFORM_RESTRICTION;
+        haltedReason = session.reason;
         break;
       }
 
-      // Stop if we already observed enough consecutive non-pinned posts older than startDate
       if (firstPass.nonPinnedOlderStreak >= consecutiveOlderStopThreshold) {
         break;
       }
 
-      // Scroll smoothly by ~85% of viewport height to trigger Facebook's intersection observer
       const delta = Math.max(600, Math.floor((win.innerHeight || 900) * 0.85));
       win.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
       scrollStepsExecuted++;
 
       await this.sleep(scrollDelayMs);
 
-      const passResult = collectCurrentPass();
+      const passResult = await collectAndOptionallyLikePass();
+      if (passResult.halted) break;
       if (passResult.endOfFeed) {
         reachedEndOfFeed = true;
         break;
@@ -267,7 +411,6 @@ export class FacebookPostDetector {
       lastScrollHeight = Math.max(lastScrollHeight, currentScrollHeight);
     }
 
-    // Scroll back to top gently so user sees start of Fanpage cleanly
     try {
       win.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     } catch {
@@ -279,6 +422,8 @@ export class FacebookPostDetector {
       scanCoverage: reachedEndOfFeed ? ScanCoverage.VERIFIED_COMPLETE : ScanCoverage.OBSERVED_ONLY,
       skippedNoiseCount: totalSkippedNoise,
       scrollStepsExecuted,
+      haltedErrorCode,
+      haltedReason,
     };
   }
 

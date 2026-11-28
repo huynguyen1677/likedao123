@@ -85,18 +85,32 @@ export class FacebookPostLocator {
     }
 
     // Pass 2: Dedicated Single-Post / Reel / Photo / Video permalink page
-    // When the browser is ALREADY on the exact post's URL, Facebook Comet (especially Reels & Photo Viewer)
-    // often renders the post inside [role="dialog"] or [role="main"] instead of a feed [role="article"].
+    // When the browser is ALREADY on the exact post's URL, Facebook Comet (especially Photo Viewer & Reels)
+    // may render the post-level like_button in a right-hand sidebar OUTSIDE [role="main"] and [role="dialog"],
+    // while [role="article"] nodes on the page belong to COMMENTS!
     const currentUrl = query.currentUrl ?? doc.location?.href;
     if (isUrlMatchingPost(currentUrl, query)) {
-      // 2a. First non-comment, non-empty top-level article on the permalink page
-      for (const article of articles) {
-        if (article.matches(FACEBOOK_SELECTORS.commentContainers)) continue;
-        const parentArticle = article.parentElement?.closest(FACEBOOK_SELECTORS.articleNodes);
-        if (parentArticle && parentArticle !== article) continue;
-        if ((article.textContent ?? '').trim().length > 0) {
-          return article;
+      // 2a. Highest precision on Photo/Reel/Single-post: find the post-level [data-ad-rendering-role="like_button"]
+      // outside any comment container
+      const likeMarkers = Array.from(
+        doc.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.likeButtonRole),
+      );
+      for (const marker of likeMarkers) {
+        if (marker.closest(FACEBOOK_SELECTORS.commentContainers)) continue;
+        // On Photo Viewer, comments have role="article"; skip markers inside comment articles
+        const enclosingArticle = marker.closest<HTMLElement>('[role="article"]');
+        if (enclosingArticle && enclosingArticle.querySelector('[aria-label*="bình luận" i], [aria-label*="comment" i]')) {
+          continue;
         }
+        // Walk up to the enclosing post/sidebar container that holds the action bar
+        const container =
+          enclosingArticle ??
+          marker.closest<HTMLElement>('[aria-posinset]') ??
+          marker.closest<HTMLElement>('[role="dialog"]') ??
+          marker.closest<HTMLElement>('[role="main"]') ??
+          marker.parentElement?.parentElement?.parentElement ??
+          doc.body;
+        if (container) return container;
       }
 
       // 2b. Photo / Theater dialog container
@@ -111,6 +125,16 @@ export class FacebookPostLocator {
       const main = doc.querySelector<HTMLElement>(FACEBOOK_SELECTORS.mainRegion);
       if (main && main.querySelector(FACEBOOK_SELECTORS.reactionButtons)) {
         return main;
+      }
+
+      // 2d. First non-comment, non-empty top-level article on classic single-post permalink page
+      for (const article of articles) {
+        if (article.matches(FACEBOOK_SELECTORS.commentContainers)) continue;
+        const parentArticle = article.parentElement?.closest(FACEBOOK_SELECTORS.articleNodes);
+        if (parentArticle && parentArticle !== article) continue;
+        if ((article.textContent ?? '').trim().length > 0) {
+          return article;
+        }
       }
     }
 

@@ -501,4 +501,154 @@ describe('FacebookAdapter on VI & EN Synthetic DOM Fixtures', () => {
     expect(likeResult.verified).toBe(true);
     expect(likeResult.verifiedReaction).toBe(ReactionType.LIKE);
   });
+
+  it('likes eligible posts (including permalink-less posts) in-place during scroll while preserving LOVE and out-of-range posts, and handles Photo Viewer sidebar DOM', async () => {
+    const parser = new DOMParser();
+
+    // 1. In-place auto-like during scroll before virtualization
+    const feedDoc = parser.parseFromString(
+      `<!doctype html>
+      <html lang="vi">
+        <body>
+          <header data-ffa-session="authenticated"><button aria-label="Tài khoản">Acc</button></header>
+          <div role="main">
+            <div id="feed" data-ffa-end-of-feed="true">
+              <!-- Post A: no permalink URL, in date range, unreacted -> MUST be liked in-place! -->
+              <div aria-posinset="1">
+                <div data-ad-rendering-role="profile_name">
+                  <a href="https://www.facebook.com/truongcddaivietsaigon">Trường CĐ Đại Việt Sài Gòn</a>
+                </div>
+                <a href="?__cft__[0]=deferred">26 tháng 11, 2026 lúc 10:31</a>
+                <div data-ad-rendering-role="story_message">Bài viết không có permalink sẵn trên feed.</div>
+                <div role="button" aria-label="Bày tỏ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+                  <span data-ad-rendering-role="like_button">7</span>
+                </div>
+              </div>
+              <!-- Post B: already LOVE -> MUST NOT be clicked! -->
+              <div aria-posinset="2">
+                <div data-ad-rendering-role="profile_name">
+                  <a href="https://www.facebook.com/truongcddaivietsaigon">Trường CĐ Đại Việt Sài Gòn</a>
+                </div>
+                <a href="https://www.facebook.com/truongcddaivietsaigon/posts/p_love_safe">25 tháng 11, 2026</a>
+                <div data-ad-rendering-role="story_message">Bài đã thả Yêu thích cần giữ nguyên.</div>
+                <div role="button" aria-label="Gỡ cảm xúc Yêu thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+                  <span data-ad-rendering-role="like_button">12</span>
+                </div>
+              </div>
+              <!-- Post C: out of date range -> MUST NOT be clicked! -->
+              <div aria-posinset="3">
+                <div data-ad-rendering-role="profile_name">
+                  <a href="https://www.facebook.com/truongcddaivietsaigon">Trường CĐ Đại Việt Sài Gòn</a>
+                </div>
+                <a href="https://www.facebook.com/truongcddaivietsaigon/posts/p_old_skip">10 tháng 1, 2026</a>
+                <div data-ad-rendering-role="story_message">Bài viết cũ ngoài khoảng thời gian.</div>
+                <div role="button" aria-label="Bày tỏ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+                  <span data-ad-rendering-role="like_button">2</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+
+    const btnA = feedDoc.querySelector<HTMLElement>('[aria-posinset="1"] [role="button"]')!;
+    btnA.addEventListener('click', () => {
+      btnA.setAttribute('aria-label', 'Gỡ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn');
+    });
+
+    let loveClicked = false;
+    const btnB = feedDoc.querySelector<HTMLElement>('[aria-posinset="2"] [role="button"]')!;
+    btnB.addEventListener('click', () => {
+      loveClicked = true;
+    });
+
+    let oldClicked = false;
+    const btnC = feedDoc.querySelector<HTMLElement>('[aria-posinset="3"] [role="button"]')!;
+    btnC.addEventListener('click', () => {
+      oldClicked = true;
+    });
+
+    const mockWin = { innerHeight: 800, scrollBy: () => {}, scrollTo: () => {} } as unknown as Window;
+    const scanRes = await adapter.scanWithProgressiveScroll(
+      feedDoc,
+      mockWin,
+      {
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon',
+        pageSlug: 'truongcddaivietsaigon',
+        pageName: 'Trường CĐ Đại Việt Sài Gòn',
+      },
+      {
+        timezone: 'Asia/Ho_Chi_Minh',
+        startUtc: dateRange.startUtc,
+        endUtc: dateRange.endUtc,
+        referenceNowUtc: refNow,
+        autoLikeInPlace: true,
+        actionDelayMs: 0,
+        verifyLikeTimeoutMs: 50,
+        initialWaitMs: 50,
+        maxScrollSteps: 2,
+        scrollDelayMs: 5,
+      },
+    );
+
+    expect(loveClicked).toBe(false);
+    expect(oldClicked).toBe(false);
+    expect(scanRes.posts).toHaveLength(3);
+
+    const classified = scanRes.posts.map((raw) =>
+      classifyDiscoveredPost({
+        raw,
+        fanpageId: 'fp_dv',
+        fanpageName: 'Trường CĐ Đại Việt Sài Gòn',
+        dateRange,
+        referenceNowUtc: refNow,
+      }),
+    );
+    expect(classified[0]?.status).toBe(PostStatus.LIKED);
+    expect(classified[0]?.previousReaction).toBe(ReactionType.NONE);
+    expect(classified[0]?.reaction).toBe(ReactionType.LIKE);
+    expect(classified[1]?.status).toBe(PostStatus.ALREADY_REACTED);
+    expect(classified[2]?.status).toBe(PostStatus.OUT_OF_DATE_RANGE);
+
+    // 2. Standalone Photo Viewer DOM (like_button in right sidebar outside [role="main"], [role="article"] are comments)
+    const photoDoc = parser.parseFromString(
+      `<!doctype html>
+      <html lang="vi">
+        <body>
+          <header data-ffa-session="authenticated"><button aria-label="Tài khoản">Acc</button></header>
+          <div role="main"><img src="https://scontent.example/photo.jpg" /></div>
+          <div id="photo-sidebar">
+            <div role="button" aria-label="Bày tỏ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn">
+              <span data-ad-rendering-role="like_button">9</span>
+            </div>
+            <div role="article">
+              <div role="button" aria-label="Ẩn hoặc báo cáo bình luận này"></div>
+              <div role="button" aria-label="Thích">Thích</div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+
+    const photoLikeBtn = photoDoc.querySelector<HTMLElement>('#photo-sidebar > [role="button"]')!;
+    photoLikeBtn.addEventListener('click', () => {
+      photoLikeBtn.setAttribute('aria-label', 'Gỡ cảm xúc Thích về bài viết của Trường CĐ Đại Việt Sài Gòn');
+    });
+
+    const photoRes = await adapter.confirmPostLike(
+      photoDoc,
+      {
+        facebookPostId: '1474079881495592',
+        canonicalUrl: 'https://www.facebook.com/photo?fbid=1474079881495592&set=a.415655000671424',
+        currentUrl: 'https://www.facebook.com/photo?fbid=1474079881495592&set=a.415655000671424',
+      },
+      200,
+      50,
+    );
+    expect(photoRes.verified).toBe(true);
+    expect(photoRes.verifiedReaction).toBe(ReactionType.LIKE);
+  });
 });

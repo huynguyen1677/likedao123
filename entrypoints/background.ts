@@ -61,7 +61,7 @@ export default defineBackground(() => {
       return res.data;
     },
 
-    async scanPage(tabId, job, timezone, dateRange): Promise<PageScanBridgeResult> {
+    async scanPage(tabId, job, timezone, dateRange, actionDelayMs): Promise<PageScanBridgeResult> {
       const slug = (() => {
         try {
           const seg = new URL(job.canonicalUrl).pathname.split('/').filter(Boolean)[0];
@@ -80,9 +80,11 @@ export default defineBackground(() => {
         timezone,
         startUtc: dateRange?.startUtc,
         endUtc: dateRange?.endUtc,
+        autoLikeInPlace: true,
+        actionDelayMs,
       });
-      // Allow up to 90s for progressive scroll collection on multi-post Fanpages
-      const res = await sendTabMessageReliable<PageScanBridgeResult>(tabId, msg, 90_000);
+      // Allow up to 5 minutes for progressive scroll + in-place paced liking on large Fanpages
+      const res = await sendTabMessageReliable<PageScanBridgeResult>(tabId, msg, 300_000);
       if (!res.ok || !res.data) {
         return {
           ok: false,

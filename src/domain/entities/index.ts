@@ -222,4 +222,6 @@ export interface RawDiscoveredPost {
   authorName?: string;
   isSponsored?: boolean;
   isSuggested?: boolean;
+  autoLikeAttempted?: boolean;
+  autoLikeVerified?: boolean;
 }

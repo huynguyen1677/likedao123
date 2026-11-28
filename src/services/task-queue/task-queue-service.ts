@@ -83,6 +83,7 @@ export interface ContentScriptBridge {
     job: FanpageJob,
     timezone: string,
     dateRange?: DateRangeConfig,
+    actionDelayMs?: number,
   ): Promise<PageScanBridgeResult>;
   preCheckPost(tabId: number, post: FacebookPost): Promise<PostPreCheckBridgeResult>;
   confirmLikePost(tabId: number, post: FacebookPost): Promise<PostConfirmLikeBridgeResult>;
@@ -712,11 +713,18 @@ export class TaskQueueService {
         });
       }
 
+      const settings = await this.storage.getSettings();
+      const pacingMs =
+        this.actionDelayMsOverride !== undefined
+          ? this.actionDelayMsOverride
+          : settings.actionDelayMs;
+
       const scanResult = await this.bridge.scanPage(
         tab.id,
         this.activeTask.fanpages[index]!,
         this.activeTask.dateRange.timezone,
         this.activeTask.dateRange,
+        pacingMs,
       );
 
       if (!scanResult.ok) {
@@ -750,15 +758,35 @@ export class TaskQueueService {
       this.updatePostsAndCounters(merged);
       await this.persistCheckpoint();
 
-      // Automatically Like matched unreacted (PENDING_REVIEW) posts sequentially with fixed DOM pacing
+      // If in-place scan halted early due to login wall / CAPTCHA / platform restriction, pause task immediately
+      if (
+        scanResult.errorCode === ErrorCode.PLATFORM_RESTRICTION ||
+        scanResult.errorCode === ErrorCode.FACEBOOK_LOGIN_REQUIRED
+      ) {
+        const haltErr = createAppError(scanResult.errorCode, {
+          taskId: this.activeTask.id,
+          fanpageId: job.id,
+          technicalDetails: scanResult.reason,
+        });
+        this.updateFanpageAt(index, {
+          status: transitionFanpageStatus(FanpageStatus.SCANNING, FanpageStatus.REVIEW_REQUIRED),
+          errorCode: haltErr.code,
+          errorMessage: haltErr.message,
+        });
+        this.activeTask = {
+          ...this.activeTask,
+          status: transitionTaskStatus(this.activeTask.status, TaskStatus.REVIEW_REQUIRED),
+          lastError: haltErr,
+          updatedAt: new Date().toISOString(),
+        };
+        await this.persistCheckpoint();
+        return 'STOP_FOR_REVIEW';
+      }
+
+      // Fallback: Like any remaining PENDING_REVIEW posts (e.g. if not liked in-place during scroll)
       const pendingPosts = this.activeTask.posts.filter(
         (p) => p.fanpageId === job.id && p.status === PostStatus.PENDING_REVIEW,
       );
-      const settings = await this.storage.getSettings();
-      const pacingMs =
-        this.actionDelayMsOverride !== undefined
-          ? this.actionDelayMsOverride
-          : settings.actionDelayMs;
 
       for (let pIdx = 0; pIdx < pendingPosts.length; pIdx++) {
         if (this.cancelRequested || this.pauseRequested) {

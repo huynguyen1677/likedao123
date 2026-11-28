@@ -71,6 +71,8 @@ export const RuntimeMessageSchema = z.discriminatedUnion('type', [
       timezone: z.string().min(1),
       startUtc: z.string().optional(),
       endUtc: z.string().optional(),
+      autoLikeInPlace: z.boolean().optional(),
+      actionDelayMs: z.number().int().min(0).max(15000).optional(),
     }),
   }),
   BaseEnvelope.extend({

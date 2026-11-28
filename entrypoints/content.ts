@@ -114,6 +114,8 @@ export default defineContentScript({
                   timezone: msg.payload.timezone,
                   startUtc: msg.payload.startUtc,
                   endUtc: msg.payload.endUtc,
+                  autoLikeInPlace: msg.payload.autoLikeInPlace ?? false,
+                  actionDelayMs: msg.payload.actionDelayMs ?? 2000,
                 },
               );
 
@@ -124,6 +126,8 @@ export default defineContentScript({
                   ok: true,
                   posts: scan.posts,
                   scanCoverage: scan.scanCoverage,
+                  errorCode: scan.haltedErrorCode,
+                  reason: scan.haltedReason,
                 },
               });
               return;

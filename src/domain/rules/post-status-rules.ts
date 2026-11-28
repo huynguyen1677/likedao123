@@ -107,9 +107,25 @@ export function classifyDiscoveredPost(params: {
 
   let status: PostStatus = PostStatus.DISCOVERED;
   let reviewReason: string | undefined;
+  let previousReaction: ReactionType = raw.reaction;
+  let currentReaction: ReactionType = raw.reaction;
+  let reactedAt: string | undefined;
 
-  // BR-06: Ownership verification
-  if (raw.belongsToTargetFanpage === false || raw.belongsToTargetFanpage === null) {
+  if (raw.autoLikeAttempted) {
+    previousReaction = ReactionType.NONE;
+    if (raw.autoLikeVerified && raw.reaction === ReactionType.LIKE) {
+      status = transitionPostStatus(status, PostStatus.PENDING_REVIEW);
+      status = transitionPostStatus(status, PostStatus.LIKED);
+      currentReaction = ReactionType.LIKE;
+      reactedAt = nowIso;
+    } else {
+      status = transitionPostStatus(status, PostStatus.PENDING_REVIEW);
+      status = transitionPostStatus(status, PostStatus.UNKNOWN_RESULT);
+      currentReaction = raw.reaction;
+      reviewReason = 'Không xác minh được trạng thái Like thực tế sau khi thao tác trên feed.';
+    }
+  } else if (raw.belongsToTargetFanpage === false || raw.belongsToTargetFanpage === null) {
+    // BR-06: Ownership verification
     status = transitionPostStatus(status, PostStatus.REVIEW_REQUIRED);
     reviewReason = 'Không xác minh được bài viết thuộc đúng Fanpage mục tiêu.';
   } else if (dateConfidence === DateConfidence.UNKNOWN || !publishedAt) {
@@ -133,7 +149,7 @@ export function classifyDiscoveredPost(params: {
     status = transitionPostStatus(status, PostStatus.REVIEW_REQUIRED);
     reviewReason = 'Không xác định được trạng thái cảm xúc hiện tại của bài viết.';
   } else {
-    // In date range, belongs to target fanpage, ReactionType.NONE → ready for user confirmation
+    // In date range, belongs to target fanpage, ReactionType.NONE → ready for action
     status = transitionPostStatus(status, PostStatus.PENDING_REVIEW);
   }
 
@@ -150,12 +166,13 @@ export function classifyDiscoveredPost(params: {
     dateConfidence,
     postType: raw.postType,
     isPinned: raw.isPinned,
-    previousReaction: raw.reaction,
-    reaction: raw.reaction,
+    previousReaction,
+    reaction: currentReaction,
     status,
     reviewReason,
     discoveredAt: nowIso,
     updatedAt: nowIso,
+    reactedAt,
   };
 }
 

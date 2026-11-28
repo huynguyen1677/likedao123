@@ -83,8 +83,8 @@ export default defineBackground(() => {
         autoLikeInPlace: true,
         actionDelayMs,
       });
-      // Allow up to 5 minutes for progressive scroll + in-place paced liking on large Fanpages
-      const res = await sendTabMessageReliable<PageScanBridgeResult>(tabId, msg, 300_000);
+      // Allow up to 10 minutes for deep progressive scroll + in-place paced liking across a full month
+      const res = await sendTabMessageReliable<PageScanBridgeResult>(tabId, msg, 600_000);
       if (!res.ok || !res.data) {
         return {
           ok: false,

@@ -163,8 +163,8 @@ export class FacebookPostDetector {
   ): Promise<PostScanResult> {
     const timezone = options.timezone ?? 'Asia/Ho_Chi_Minh';
     const referenceNowUtc = options.referenceNowUtc ?? new Date();
-    const maxScrollSteps = options.maxScrollSteps ?? 25;
-    const scrollDelayMs = options.scrollDelayMs ?? 1000;
+    const maxScrollSteps = options.maxScrollSteps ?? 150;
+    const scrollDelayMs = options.scrollDelayMs ?? 1200;
     const initialWaitMs = options.initialWaitMs ?? 4000;
     const consecutiveOlderStopThreshold = options.consecutiveOlderStopThreshold ?? 5;
     const autoLikeInPlace = options.autoLikeInPlace ?? false;
@@ -383,8 +383,14 @@ export class FacebookPostDetector {
         break;
       }
 
-      const delta = Math.max(600, Math.floor((win.innerHeight || 900) * 0.85));
-      win.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
+      // Advance down the feed; when stalled, scroll straight to bottom to trigger Facebook's infinite-scroll sentinel
+      if (consecutiveNoGrowth >= 1) {
+        const bottom = doc.documentElement?.scrollHeight ?? 0;
+        win.scrollTo({ top: bottom, behavior: 'instant' as ScrollBehavior });
+      } else {
+        const delta = Math.max(850, Math.floor((win.innerHeight || 900) * 1.15));
+        win.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
+      }
       scrollStepsExecuted++;
 
       await this.sleep(scrollDelayMs);
@@ -402,7 +408,7 @@ export class FacebookPostDetector {
       const currentScrollHeight = doc.documentElement?.scrollHeight ?? 0;
       if (passResult.addedCount === 0 && currentScrollHeight <= lastScrollHeight) {
         consecutiveNoGrowth++;
-        if (consecutiveNoGrowth >= 3) {
+        if (consecutiveNoGrowth >= 5) {
           break;
         }
       } else {

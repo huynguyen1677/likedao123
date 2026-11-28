@@ -13,6 +13,7 @@
 ### 👉 [TẢI VỀ BẢN MỚI NHẤT TẠI ĐÂY (CHROME & EDGE)](https://github.com/huynguyen1677/likedao123/releases/latest)
 
 *Hoạt động hoàn toàn trên máy của bạn · Không cần đăng nhập lại · Không thu thập dữ liệu cá nhân*
+*Mã nguồn mở công khai tại nhánh [`source`](https://github.com/huynguyen1677/likedao123/tree/source)*
 
 </div>
 
@@ -111,9 +112,13 @@ Giải nén file `.zip` vừa tải vào một thư mục cố định trên má
 ---
 
 <details>
-<summary>🛠️ <b>Dành cho Nhà phát triển (Developer & Tự build từ mã nguồn)</b></summary>
+<summary>🛠️ <b>Dành cho Nhà phát triển (Mã nguồn mở tại nhánh <code>source</code>)</b></summary>
+
+Toàn bộ mã nguồn (WXT, React, TypeScript, Tailwind CSS, shadcn/ui, bộ kiểm thử Vitest & Playwright) được công khai tại nhánh **[`source`](https://github.com/huynguyen1677/likedao123/tree/source)**:
 
 ```bash
+git clone -b source https://github.com/huynguyen1677/likedao123.git
+cd likedao123
 pnpm install
 pnpm lint          # Kiểm tra ESLint
 pnpm typecheck     # Kiểm tra TypeScript
@@ -125,9 +130,9 @@ pnpm zip:edge      # Đóng gói file ZIP cho Edge
 pnpm test:e2e      # Chạy Playwright E2E tests trên fixture DOM
 ```
 
-Tài liệu kỹ thuật đầy đủ:
-- [Hướng dẫn cài đặt chi tiết](./docs/operations/INSTALLATION_GUIDE.md) · [Hướng dẫn build](./docs/operations/BUILD_GUIDE.md) · [Xử lý sự cố](./docs/operations/TROUBLESHOOTING.md)
-- [Kiến trúc hệ thống](./docs/architecture/ARCHITECTURE.md) · [Yêu cầu sản phẩm (PRD)](./docs/requirements/PRD.md) · [Quyết định kiến trúc (ADR)](./docs/DECISION_LOG.md)
-- [Đóng góp](./CONTRIBUTING.md) · [Nhật ký thay đổi](./CHANGELOG.md)
+Tài liệu kỹ thuật đầy đủ (trên nhánh `source`):
+- [Hướng dẫn cài đặt chi tiết](https://github.com/huynguyen1677/likedao123/blob/source/docs/operations/INSTALLATION_GUIDE.md) · [Hướng dẫn build](https://github.com/huynguyen1677/likedao123/blob/source/docs/operations/BUILD_GUIDE.md) · [Xử lý sự cố](https://github.com/huynguyen1677/likedao123/blob/source/docs/operations/TROUBLESHOOTING.md)
+- [Kiến trúc hệ thống](https://github.com/huynguyen1677/likedao123/blob/source/docs/architecture/ARCHITECTURE.md) · [Yêu cầu sản phẩm (PRD)](https://github.com/huynguyen1677/likedao123/blob/source/docs/requirements/PRD.md) · [Quyết định kiến trúc (ADR)](https://github.com/huynguyen1677/likedao123/blob/source/docs/DECISION_LOG.md)
+- [Đóng góp](https://github.com/huynguyen1677/likedao123/blob/source/CONTRIBUTING.md) · [Nhật ký thay đổi](./CHANGELOG.md)
 
 </details>

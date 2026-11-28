@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Tech Vietnam Official | Facebook</title>
+  </head>
+  <body>
+    <header data-ffa-session="authenticated">
+      <button aria-label="Trang cá nhân của bạn">Tài khoản</button>
+    </header>
+
+    <div role="main" data-ffa-page-type="fanpage" data-ffa-page-id="1000888999" data-ffa-page-name="Tech Vietnam Official">
+      <h1>Tech Vietnam Official</h1>
+      <button role="button" aria-label="Theo dõi">Theo dõi</button>
+
+      <div role="feed">
+        <!-- 1. Pinned Post OUT of date range (should be OUT_OF_DATE_RANGE and NOT stop scanning) -->
+        <article role="article" data-ffa-post-id="post_pinned_old" data-ffa-pinned="true" data-ffa-author-slug="techvietnam">
+          <span>Bài viết đã ghim</span>
+          <h3><a href="https://www.facebook.com/techvietnam">Tech Vietnam Official</a></h3>
+          <a href="https://www.facebook.com/techvietnam/posts/post_pinned_old">15 tháng 1, 2026</a>
+          <div data-ad-preview="message">Thông báo nội quy cộng đồng đầu năm 2026.</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Thích" aria-pressed="false">Thích</button>
+          </div>
+        </article>
+
+        <!-- 2. Pinned Post IN date range (unreacted -> PENDING_REVIEW) -->
+        <article role="article" data-ffa-post-id="post_pinned_in" data-ffa-pinned="true" data-ffa-author-slug="techvietnam">
+          <span>Đã ghim</span>
+          <h3><a href="https://www.facebook.com/techvietnam">Tech Vietnam Official</a></h3>
+          <a href="https://www.facebook.com/techvietnam/posts/post_pinned_in">10 tháng 11, 2026</a>
+          <div data-ad-preview="message">Sự kiện công nghệ tháng 11 đang diễn ra!</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Thích" aria-pressed="false" onclick="this.setAttribute('aria-pressed','true');this.setAttribute('aria-label','Bỏ thích');">Thích</button>
+          </div>
+        </article>
+
+        <!-- 3. Regular unreacted post IN date range WITH reaction count & comment Like button -->
+        <article role="article" data-ffa-post-id="post_unreacted_1" data-ffa-author-slug="techvietnam">
+          <h3><a href="https://www.facebook.com/techvietnam">Tech Vietnam Official</a></h3>
+          <a href="https://www.facebook.com/techvietnam/posts/post_unreacted_1">15 tháng 11, 2026 lúc 14:30</a>
+          <div data-ad-preview="message">Ra mắt phiên bản TypeScript mới với hiệu năng vượt trội.</div>
+          <button role="button" aria-label="125 lượt thích">125 lượt thích</button>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Thích" aria-pressed="false" onclick="this.setAttribute('aria-pressed','true');this.setAttribute('aria-label','Bỏ thích');">Thích</button>
+          </div>
+          <!-- Comment section with its own Like button (MUST be ignored) -->
+          <div aria-label="Bình luận của Nguyễn A" data-ffa-role="comment">
+            <article role="article">
+              <a href="https://www.facebook.com/user1">Nguyễn A</a>
+              <span>Bài viết rất hữu ích!</span>
+              <button role="button" aria-label="Thích" aria-pressed="true">Thích</button>
+            </article>
+          </div>
+        </article>
+
+        <!-- 4. Already Liked post IN date range (MUST be ALREADY_LIKED, never unliked) -->
+        <article role="article" data-ffa-post-id="post_already_liked" data-ffa-author-slug="techvietnam">
+          <h3><a href="https://www.facebook.com/techvietnam">Tech Vietnam Official</a></h3>
+          <a href="https://www.facebook.com/techvietnam/posts/post_already_liked">18 tháng 11, 2026</a>
+          <div data-ad-preview="message">Tổng hợp kiến trúc Manifest V3 cho trình duyệt hiện đại.</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Bỏ thích" aria-pressed="true">Thích</button>
+          </div>
+        </article>
+
+        <!-- 5. Already Reacted (LOVE) post IN date range (MUST be ALREADY_REACTED, preserve Love) -->
+        <article role="article" data-ffa-post-id="post_already_love" data-ffa-author-slug="techvietnam">
+          <h3><a href="https://www.facebook.com/techvietnam">Tech Vietnam Official</a></h3>
+          <a href="https://www.facebook.com/techvietnam/posts/post_already_love">20 tháng 11, 2026</a>
+          <div data-ad-preview="message">Cảm ơn cộng đồng đã đồng hành cùng chúng tôi!</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Gỡ Yêu thích" aria-pressed="true">Yêu thích</button>
+          </div>
+        </article>
+
+        <!-- 6. Sponsored Ad (MUST be completely excluded) -->
+        <article role="article" data-ffa-post-id="ad_sponsored_1" data-ffa-sponsored="true" data-ffa-author-slug="adbrand">
+          <h3><a href="https://www.facebook.com/adbrand">Quảng Cáo ABC</a></h3>
+          <span>Được tài trợ</span>
+          <a href="https://www.facebook.com/adbrand/posts/ad_sponsored_1">22 tháng 11, 2026</a>
+          <div data-ad-preview="message">Ưu đãi đặc biệt hôm nay!</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Thích" aria-pressed="false">Thích</button>
+          </div>
+        </article>
+
+        <!-- 7. Post from another Fanpage (MUST be excluded) -->
+        <article role="article" data-ffa-post-id="other_page_post" data-ffa-author-slug="otherfanpage">
+          <h3><a href="https://www.facebook.com/otherfanpage">Trang Khác</a></h3>
+          <a href="https://www.facebook.com/otherfanpage/posts/other_page_post">21 tháng 11, 2026</a>
+          <div data-ad-preview="message">Bài viết từ Fanpage khác không liên quan.</div>
+          <div data-ffa-role="post-actions">
+            <button role="button" aria-label="Thích" aria-pressed="false">Thích</button>
+          </div>
+        </article>
+      </div>
+    </div>
+  </body>
+</html>

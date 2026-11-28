@@ -1,6 +1,7 @@
 import { ErrorCode, NON_LIKE_REACTIONS, ReactionType } from '../../domain/enums';
 import { FacebookPostLocator, type PostLocatorQuery } from './facebook-post-locator';
 import { FacebookReactionDetector } from './facebook-reaction-detector';
+import { FacebookSessionDetector } from './facebook-session-detector';
 
 export interface PreCheckResult {
   found: boolean;
@@ -26,9 +27,20 @@ export class FacebookInteractionVerifier {
   constructor(
     private readonly postLocator = new FacebookPostLocator(),
     private readonly reactionDetector = new FacebookReactionDetector(),
+    private readonly sessionDetector = new FacebookSessionDetector(),
   ) {}
 
   preCheck(doc: Document, query: PostLocatorQuery): PreCheckResult {
+    const session = this.sessionDetector.detect(doc, query.currentUrl);
+    if (session.hasPlatformRestriction || session.errorCode === ErrorCode.PLATFORM_RESTRICTION) {
+      return {
+        found: false,
+        reaction: ReactionType.UNKNOWN,
+        canInteract: false,
+        errorCode: ErrorCode.PLATFORM_RESTRICTION,
+        reason: session.reason,
+      };
+    }
     const postEl = this.postLocator.locatePostElement(doc, query);
     return this.evaluatePostElement(postEl);
   }
@@ -42,6 +54,16 @@ export class FacebookInteractionVerifier {
     query: PostLocatorQuery,
     waitTimeoutMs = 4500,
   ): Promise<PreCheckResult> {
+    const session = this.sessionDetector.detect(doc, query.currentUrl);
+    if (session.hasPlatformRestriction || session.errorCode === ErrorCode.PLATFORM_RESTRICTION) {
+      return {
+        found: false,
+        reaction: ReactionType.UNKNOWN,
+        canInteract: false,
+        errorCode: ErrorCode.PLATFORM_RESTRICTION,
+        reason: session.reason,
+      };
+    }
     const postEl = await this.postLocator.waitForPostElement(doc, query, waitTimeoutMs);
     return this.evaluatePostElement(postEl);
   }
@@ -100,6 +122,17 @@ export class FacebookInteractionVerifier {
     verifyTimeoutMs = 2500,
     locateWaitMs = 4500,
   ): Promise<InteractionExecutionResult> {
+    const session = this.sessionDetector.detect(doc, query.currentUrl);
+    if (session.hasPlatformRestriction || session.errorCode === ErrorCode.PLATFORM_RESTRICTION) {
+      return {
+        verified: false,
+        previousReaction: ReactionType.UNKNOWN,
+        verifiedReaction: ReactionType.UNKNOWN,
+        errorCode: ErrorCode.PLATFORM_RESTRICTION,
+        reason: session.reason,
+      };
+    }
+
     const postEl = await this.postLocator.waitForPostElement(doc, query, locateWaitMs);
     if (!postEl) {
       return {

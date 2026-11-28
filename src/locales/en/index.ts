@@ -118,6 +118,7 @@ export const enMessages: MessagesDictionary = {
     timezone: 'Timezone',
     retentionDays: 'History Retention (days)',
     logLevel: 'Log Verbosity',
+    actionDelay: 'Fixed Cooldown Between Likes',
     savedFanpagesTitle: 'Saved Fanpages',
     addFanpagePlaceholder: 'https://www.facebook.com/...',
     addFanpage: 'Save Fanpage',
@@ -129,7 +130,7 @@ export const enMessages: MessagesDictionary = {
     clearAllConfirmDesc:
       'All settings, saved fanpages, active task, history, and local logs will be permanently removed.',
     safetyNote:
-      'Mandatory safety rules (never unlike, preserve existing reactions, per-post confirmation) are always enforced and cannot be disabled.',
+      'Mandatory safety rules (never unlike, preserve existing reactions, exclude comments/ads, halt immediately on restriction/CAPTCHA) are always enforced and cannot be disabled.',
   },
   statuses: {
     task: {

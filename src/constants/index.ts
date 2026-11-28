@@ -6,6 +6,7 @@ export const APP_VERSION = '1.0.0';
 
 export const DEFAULT_TIMEZONE = 'Asia/Ho_Chi_Minh';
 export const DEFAULT_HISTORY_RETENTION_DAYS = 30;
+export const DEFAULT_ACTION_DELAY_MS = 2000;
 export const MAX_LOG_ENTRIES = 500;
 export const MAX_FANPAGE_RETRIES = 2;
 export const CONTENT_PREVIEW_MAX_LENGTH = 280;
@@ -33,6 +34,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   timezone: DEFAULT_TIMEZONE,
   historyRetentionDays: DEFAULT_HISTORY_RETENTION_DAYS,
   logLevel: 'info',
+  actionDelayMs: DEFAULT_ACTION_DELAY_MS,
   savedFanpages: [],
 };
 

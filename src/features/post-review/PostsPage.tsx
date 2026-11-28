@@ -13,14 +13,6 @@ import { EmptyState } from '../../components/common/EmptyState';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent } from '../../components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import type { FacebookPost } from '../../domain/entities';
 import { PostStatus } from '../../domain/enums';
@@ -48,8 +40,6 @@ export function PostsPage() {
   const [statusFilter, setStatusFilter] = React.useState<string>('ALL');
   const [sortMode, setSortMode] = React.useState<SortMode>('newest');
   const [page, setPage] = React.useState(1);
-
-  const [confirmingPost, setConfirmingPost] = React.useState<FacebookPost | null>(null);
   const [busyPostId, setBusyPostId] = React.useState<string | null>(null);
 
   const t = getMessages(settings.locale);
@@ -117,14 +107,12 @@ export function PostsPage() {
   const safePage = Math.min(page, totalPages);
   const pageItems = filteredPosts.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  const handleConfirmLike = async () => {
-    if (!confirmingPost) return;
-    setBusyPostId(confirmingPost.id);
+  const handleDirectLike = async (post: FacebookPost) => {
+    setBusyPostId(post.id);
     try {
-      await confirmLikePost(confirmingPost.id);
+      await confirmLikePost(post.id);
     } finally {
       setBusyPostId(null);
-      setConfirmingPost(null);
     }
   };
 
@@ -325,7 +313,7 @@ export function PostsPage() {
                           size="sm"
                           variant="default"
                           disabled={isBusy}
-                          onClick={() => setConfirmingPost(post)}
+                          onClick={() => void handleDirectLike(post)}
                         >
                           <ThumbsUp className="h-3 w-3" />
                           {t.posts.confirmLike}
@@ -390,38 +378,6 @@ export function PostsPage() {
           </Button>
         </div>
       ) : null}
-
-      {/* Per-Post Explicit Confirmation Dialog (BR-07) */}
-      <Dialog open={Boolean(confirmingPost)} onOpenChange={(open) => !open && setConfirmingPost(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t.posts.confirmDialogTitle}</DialogTitle>
-            <DialogDescription>{t.posts.confirmDialogBody}</DialogDescription>
-          </DialogHeader>
-          {confirmingPost ? (
-            <div className="rounded-md border bg-muted/40 p-2.5 text-xs space-y-1">
-              <div className="font-semibold">{confirmingPost.fanpageName}</div>
-              <p className="line-clamp-3 text-muted-foreground">
-                {confirmingPost.contentPreview || confirmingPost.canonicalUrl}
-              </p>
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setConfirmingPost(null)}>
-              {t.posts.cancelAction}
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={busyPostId !== null}
-              onClick={() => void handleConfirmLike()}
-            >
-              <ThumbsUp className="h-3.5 w-3.5" />
-              {t.posts.confirmDialogAction}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

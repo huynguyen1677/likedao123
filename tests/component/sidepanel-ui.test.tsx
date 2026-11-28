@@ -130,7 +130,7 @@ describe('Side Panel UI Component Tests', () => {
     expect(screen.getByText(/đã quan sát được/i)).toBeInTheDocument();
   });
 
-  it('PostsPage filters posts and requires explicit per-post confirmation dialog before calling confirmLikePost', async () => {
+  it('PostsPage filters posts, triggers 1-click Like directly on PENDING_REVIEW, and never shows Like button on ALREADY_REACTED', async () => {
     const user = userEvent.setup();
     const confirmMock = vi.fn().mockResolvedValue({ verified: true });
     const dateRange = buildDateRangeConfig('2026-11-01', '2026-11-28', 'Asia/Ho_Chi_Minh');
@@ -208,15 +208,11 @@ describe('Side Panel UI Component Tests', () => {
 
     render(<PostsPage />);
 
-    // Only PENDING_REVIEW post has Confirm Like button; ALREADY_REACTED (LOVE) does NOT
+    // Only PENDING_REVIEW post has Like button; ALREADY_REACTED (LOVE) does NOT
     const confirmButtons = screen.getAllByRole('button', { name: /Xác nhận Like/i });
     expect(confirmButtons).toHaveLength(1);
 
     await user.click(confirmButtons[0]!);
-    expect(confirmMock).not.toHaveBeenCalled(); // Must show confirmation modal first!
-    expect(screen.getByText('Xác nhận Like bài viết này?')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /Xác nhận Like ngay/i }));
     expect(confirmMock).toHaveBeenCalledWith('post_1');
   });
 

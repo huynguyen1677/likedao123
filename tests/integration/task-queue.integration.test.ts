@@ -122,7 +122,9 @@ describe('TaskQueue, BrowserTabManager, Messaging & SW Recovery Integration', ()
       },
     };
 
-    const queue = new TaskQueueService(storage, tabManager, bridge);
+    const queue = new TaskQueueService(storage, tabManager, bridge, undefined, undefined, {
+      actionDelayMsOverride: 0,
+    });
     await queue.startTask(
       'https://www.facebook.com/brokenpage\nhttps://www.facebook.com/healthypage',
       dateRange,
@@ -137,15 +139,17 @@ describe('TaskQueue, BrowserTabManager, Messaging & SW Recovery Integration', ()
     expect(task.posts).toHaveLength(2);
     expect(tabsApi.createdCount).toBe(1); // Reused single managed tab!
 
-    // Confirm Like on pending post and verify history persisted
-    const pendingPost = task.posts.find((p) => p.status === PostStatus.PENDING_REVIEW)!;
-    const likeRes = await queue.confirmLikeSinglePost(pendingPost.id, true);
-    expect(likeRes.verified).toBe(true);
-    expect(likeRes.post.status).toBe(PostStatus.LIKED);
+    // Unreacted post was automatically Liked & verified; LOVE post was strictly preserved!
+    const likedPost = task.posts.find((p) => p.facebookPostId === 'fp_post_1')!;
+    const lovePost = task.posts.find((p) => p.facebookPostId === 'fp_post_2')!;
+    expect(likedPost.status).toBe(PostStatus.LIKED);
+    expect(lovePost.status).toBe(PostStatus.ALREADY_REACTED);
+    expect(lovePost.reaction).toBe(ReactionType.LOVE);
 
     const history = await storage.getHistory();
     expect(history).toHaveLength(1);
     expect(history[0]?.statistics.confirmedLikePosts).toBe(1);
+    expect(history[0]?.statistics.alreadyReactedPosts).toBe(1);
   });
 
   it('recovers safely after simulated Service Worker suspend/restart and enforces duplicate requestId idempotency', async () => {
@@ -232,5 +236,77 @@ describe('TaskQueue, BrowserTabManager, Messaging & SW Recovery Integration', ()
         true,
       ),
     ).toBe(false);
+  });
+
+  it('immediately halts sequential auto-like into REVIEW_REQUIRED when PLATFORM_RESTRICTION is detected', async () => {
+    const storage = new StorageService(new MemoryStorageAdapter());
+    const tabManager = new BrowserTabManager(new MockTabsApi());
+    let likeAttempts = 0;
+
+    const restrictedBridge: ContentScriptBridge = {
+      async validatePage() {
+        return {
+          ok: true,
+          isAuthenticated: true,
+          hasPlatformRestriction: false,
+          isSupportedFanpage: true,
+          pageName: 'Test Page',
+        };
+      },
+      async scanPage() {
+        return {
+          ok: true,
+          scanCoverage: ScanCoverage.OBSERVED_ONLY,
+          posts: [
+            {
+              facebookPostId: 'p_ok_1',
+              canonicalUrl: 'https://www.facebook.com/testpage/posts/p_ok_1',
+              contentPreview: 'Bài 1 chưa tương tác',
+              isoTimestamp: '2026-11-15T06:00:00.000Z',
+              postType: PostType.TEXT,
+              isPinned: false,
+              reaction: ReactionType.NONE,
+              belongsToTargetFanpage: true,
+            },
+            {
+              facebookPostId: 'p_ok_2',
+              canonicalUrl: 'https://www.facebook.com/testpage/posts/p_ok_2',
+              contentPreview: 'Bài 2 chưa tương tác',
+              isoTimestamp: '2026-11-16T06:00:00.000Z',
+              postType: PostType.TEXT,
+              isPinned: false,
+              reaction: ReactionType.NONE,
+              belongsToTargetFanpage: true,
+            },
+          ],
+        };
+      },
+      async preCheckPost() {
+        likeAttempts++;
+        return {
+          ok: false,
+          found: false,
+          reaction: ReactionType.UNKNOWN,
+          canInteract: false,
+          errorCode: ErrorCode.PLATFORM_RESTRICTION,
+          reason: 'CAPTCHA detected',
+        };
+      },
+      async confirmLikePost() {
+        throw new Error('Should never attempt click when PLATFORM_RESTRICTION is detected');
+      },
+    };
+
+    const queue = new TaskQueueService(storage, tabManager, restrictedBridge, undefined, undefined, {
+      actionDelayMsOverride: 0,
+    });
+    await queue.startTask('https://www.facebook.com/testpage', dateRange, 'req_restrict');
+    await queue.runQueueLoop();
+
+    const task = queue.getActiveTask()!;
+    expect(task.status).toBe(TaskStatus.REVIEW_REQUIRED);
+    expect(task.lastError?.code).toBe(ErrorCode.PLATFORM_RESTRICTION);
+    // Stopped immediately on first post without attempting navigation or the second post
+    expect(likeAttempts).toBe(1);
   });
 });

@@ -116,6 +116,7 @@ export const viMessages = {
     timezone: 'Múi giờ',
     retentionDays: 'Thời hạn lưu lịch sử (ngày)',
     logLevel: 'Mức độ chi tiết log',
+    actionDelay: 'Khoảng chờ cố định giữa mỗi lượt Like',
     savedFanpagesTitle: 'Danh sách Fanpage đã lưu',
     addFanpagePlaceholder: 'https://www.facebook.com/...',
     addFanpage: 'Lưu Fanpage',
@@ -127,7 +128,7 @@ export const viMessages = {
     clearAllConfirmDesc:
       'Toàn bộ cài đặt, Fanpage đã lưu, tác vụ hiện tại, lịch sử và log cục bộ sẽ bị xóa sạch.',
     safetyNote:
-      'Các quy tắc an toàn (không hủy Like, giữ nguyên cảm xúc khác, xác nhận từng bài) luôn được bật cố định và không thể tắt.',
+      'Các quy tắc an toàn bắt buộc (không hủy Like, giữ nguyên cảm xúc khác, không bấm nhầm bình luận/quảng cáo, dừng ngay khi gặp hạn chế/CAPTCHA) luôn được bật cố định và không thể tắt.',
   },
   statuses: {
     task: {

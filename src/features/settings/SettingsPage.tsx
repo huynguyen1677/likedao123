@@ -183,6 +183,24 @@ export function SettingsPage() {
               </select>
             </div>
           </div>
+
+          <div className="space-y-1">
+            <label htmlFor="setting-action-delay" className="text-xs font-medium">
+              {t.settings.actionDelay}
+            </label>
+            <select
+              id="setting-action-delay"
+              value={settings.actionDelayMs}
+              onChange={(e) => void updateSettings({ actionDelayMs: Number(e.target.value) })}
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value={1000}>1 giây (1000ms)</option>
+              <option value={2000}>2 giây (mặc định)</option>
+              <option value={3000}>3 giây (3000ms)</option>
+              <option value={5000}>5 giây (5000ms)</option>
+              <option value={8000}>8 giây (8000ms)</option>
+            </select>
+          </div>
         </CardContent>
       </Card>
 

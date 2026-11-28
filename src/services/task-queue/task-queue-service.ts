@@ -100,6 +100,7 @@ export class TaskQueueService {
   private cancelRequested = false;
   private readonly processedRequestIds = new Set<string>();
   private readonly onTaskUpdated?: (task: ScanTask | null) => void;
+  private readonly actionDelayMsOverride?: number;
 
   constructor(
     private readonly storage: StorageService,
@@ -107,8 +108,10 @@ export class TaskQueueService {
     private readonly bridge: ContentScriptBridge,
     private readonly logger?: LoggerService,
     onTaskUpdated?: (task: ScanTask | null) => void,
+    options?: { actionDelayMsOverride?: number },
   ) {
     this.onTaskUpdated = onTaskUpdated;
+    this.actionDelayMsOverride = options?.actionDelayMsOverride;
   }
 
   /**
@@ -488,7 +491,11 @@ export class TaskQueueService {
     const currentTabCheck = await this.tabManager.verifyManagedTabStillValid(true);
     if (currentTabCheck.ok && currentTabCheck.tab) {
       const inPlace = await this.bridge.preCheckPost(currentTabCheck.tab.id, post);
-      if (inPlace.ok && inPlace.found) {
+      if (
+        (inPlace.ok && inPlace.found) ||
+        inPlace.errorCode === ErrorCode.PLATFORM_RESTRICTION ||
+        inPlace.errorCode === ErrorCode.FACEBOOK_LOGIN_REQUIRED
+      ) {
         activeTabId = currentTabCheck.tab.id;
         pre = inPlace;
       }
@@ -741,6 +748,67 @@ export class TaskQueueService {
 
       const { merged } = mergeUniquePosts(this.activeTask.posts, classified);
       this.updatePostsAndCounters(merged);
+      await this.persistCheckpoint();
+
+      // Automatically Like matched unreacted (PENDING_REVIEW) posts sequentially with fixed DOM pacing
+      const pendingPosts = this.activeTask.posts.filter(
+        (p) => p.fanpageId === job.id && p.status === PostStatus.PENDING_REVIEW,
+      );
+      const settings = await this.storage.getSettings();
+      const pacingMs =
+        this.actionDelayMsOverride !== undefined
+          ? this.actionDelayMsOverride
+          : settings.actionDelayMs;
+
+      for (let pIdx = 0; pIdx < pendingPosts.length; pIdx++) {
+        if (this.cancelRequested || this.pauseRequested) {
+          this.updateFanpageAt(index, {
+            status: transitionFanpageStatus(FanpageStatus.SCANNING, FanpageStatus.PAUSED),
+          });
+          await this.persistCheckpoint();
+          return 'CONTINUE';
+        }
+
+        if (pIdx > 0 && pacingMs > 0) {
+          await new Promise((r) => setTimeout(r, pacingMs));
+        }
+        if (this.cancelRequested || this.pauseRequested) {
+          this.updateFanpageAt(index, {
+            status: transitionFanpageStatus(FanpageStatus.SCANNING, FanpageStatus.PAUSED),
+          });
+          await this.persistCheckpoint();
+          return 'CONTINUE';
+        }
+
+        const pendingPost = pendingPosts[pIdx]!;
+        const likeOutcome = await this.confirmLikeSinglePost(pendingPost.id, true);
+
+        // Immediately halt task if Facebook presents login wall, CAPTCHA, or platform restriction
+        if (
+          likeOutcome.post.errorCode === ErrorCode.PLATFORM_RESTRICTION ||
+          likeOutcome.post.errorCode === ErrorCode.FACEBOOK_LOGIN_REQUIRED
+        ) {
+          const haltErr = createAppError(likeOutcome.post.errorCode, {
+            taskId: this.activeTask.id,
+            fanpageId: job.id,
+            postId: pendingPost.id,
+            technicalDetails: likeOutcome.reason,
+          });
+          this.updateFanpageAt(index, {
+            status: transitionFanpageStatus(FanpageStatus.SCANNING, FanpageStatus.REVIEW_REQUIRED),
+            errorCode: haltErr.code,
+            errorMessage: haltErr.message,
+          });
+          this.activeTask = {
+            ...this.activeTask,
+            status: transitionTaskStatus(this.activeTask.status, TaskStatus.REVIEW_REQUIRED),
+            lastError: haltErr,
+            updatedAt: new Date().toISOString(),
+          };
+          await this.persistCheckpoint();
+          return 'STOP_FOR_REVIEW';
+        }
+      }
 
       this.updateFanpageAt(index, {
         status: transitionFanpageStatus(FanpageStatus.SCANNING, FanpageStatus.COMPLETED),

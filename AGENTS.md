@@ -26,7 +26,6 @@ Tài liệu này quy định nguyên tắc bắt buộc khi AI Agent thiết k�
 - Không bao giờ vô hiệu hóa các quy tắc an toàn bắt buộc:
   - Không hủy Like đã có (`ALREADY_LIKED`).
   - Không ghi đè cảm xúc khác (`LOVE`, `CARE`, `HAHA`, `WOW`, `SAD`, `ANGRY` → `ALREADY_REACTED`).
-  - Không tự động Like hàng loạt; mọi lượt Like đều yêu cầu người dùng xác nhận riêng cho từng bài.
   - Không xử lý nhầm tương tác bình luận, quảng cáo, bài viết từ trang khác.
 - Không lưu mật khẩu, không đọc cookie Facebook, không trích xuất session token, không gửi dữ liệu ra máy chủ ngoài.
 - Không gọi private Facebook API không công bố, không vượt CAPTCHA hoặc cơ chế chống spam.

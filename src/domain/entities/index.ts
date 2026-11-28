@@ -143,6 +143,7 @@ export interface ExtensionSettings {
   timezone: string;
   historyRetentionDays: number;
   logLevel: LogLevel;
+  actionDelayMs: number;
   savedFanpages: SavedFanpage[];
 }
 

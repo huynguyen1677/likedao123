@@ -110,6 +110,7 @@ export const ExtensionSettingsSchema = z.object({
   timezone: z.string().min(1),
   historyRetentionDays: z.number().int().min(1).max(365),
   logLevel: z.enum(['error', 'warn', 'info', 'debug']),
+  actionDelayMs: z.number().int().min(500).max(15000).default(2000),
   savedFanpages: z.array(SavedFanpageSchema),
 });
 

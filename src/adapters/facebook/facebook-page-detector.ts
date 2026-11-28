@@ -78,14 +78,43 @@ export class FacebookPageDetector {
       };
     }
 
-    const heading = doc.querySelector(FACEBOOK_SELECTORS.pageHeading);
+    // Scope <h1> lookup inside [role="main"] first so we NEVER pick up top-navbar headings like "Thông báo" / "Notifications"
+    const IGNORED_HEADINGS = new Set([
+      'thông báo',
+      'notifications',
+      'facebook',
+      'menu',
+      'messenger',
+      'bài viết',
+      'posts',
+    ]);
+
+    const headingCandidates = [
+      ...(mainEl ? Array.from(mainEl.querySelectorAll(FACEBOOK_SELECTORS.pageHeading)) : []),
+      ...Array.from(doc.querySelectorAll(FACEBOOK_SELECTORS.pageHeading)),
+    ];
+
+    let headingText: string | undefined;
+    for (const h of headingCandidates) {
+      const cleaned = sanitizePlainText(h.textContent, 160);
+      if (cleaned && !IGNORED_HEADINGS.has(cleaned.toLowerCase())) {
+        headingText = cleaned;
+        break;
+      }
+    }
+
+    const titleFallback = sanitizePlainText(
+      doc.title.replace(/\s*\|\s*Facebook.*$/i, '').split('|')[0],
+      160,
+    );
+
     const pageName =
+      headingText ??
       sanitizePlainText(
-        heading?.textContent ??
-          doc.querySelector('[data-ffa-page-name]')?.getAttribute('data-ffa-page-name') ??
-          doc.title.replace(/\s*\|\s*Facebook.*$/i, ''),
+        doc.querySelector('[data-ffa-page-name]')?.getAttribute('data-ffa-page-name'),
         160,
-      ) || undefined;
+      ) ??
+      (titleFallback || undefined);
 
     const facebookPageId =
       doc.querySelector('[data-ffa-page-id]')?.getAttribute('data-ffa-page-id') ??

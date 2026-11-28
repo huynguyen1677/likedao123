@@ -11,9 +11,14 @@ export const FACEBOOK_SELECTORS = {
   articleNodes: '[role="article"], [aria-posinset]',
 
   // Comment containers (MUST be excluded when inspecting post metadata or post reaction buttons)
+  // Scoped to real comment blocks so post-level action bars are never falsely excluded.
   commentContainers: [
-    '[aria-label*="Comment" i]',
-    '[aria-label*="Bình luận" i]',
+    '[aria-label^="Comment by" i]',
+    '[aria-label^="Reply by" i]',
+    '[aria-label^="Bình luận của" i]',
+    '[aria-label^="Bình luận dưới" i]',
+    '[aria-label^="Phản hồi của" i]',
+    '[data-testid*="UFI2Comment" i]',
     '[data-testid*="comment" i]',
     '[data-ffa-role="comment"]',
   ].join(', '),

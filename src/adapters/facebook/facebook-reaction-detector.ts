@@ -205,11 +205,29 @@ function classifyButton(btn: HTMLElement, isDirectLikeRoleButton: boolean): Reac
   return null;
 }
 
+function isSiblingOfCommentOrShareAction(btn: HTMLElement, postRoot: Element): boolean {
+  let container: HTMLElement | null = btn.parentElement;
+  for (let depth = 0; depth < 4 && container && container !== postRoot; depth++) {
+    const siblingBtns = Array.from(
+      container.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons),
+    );
+    const hasCommentOrShare = siblingBtns.some((other) => {
+      if (other === btn) return false;
+      const label = `${other.getAttribute('aria-label') ?? ''} ${other.textContent ?? ''}`.trim();
+      return /\b(comment|leave a comment|share|bình luận|viết bình luận|chia sẻ|gửi)\b/i.test(label);
+    });
+    if (hasCommentOrShare) return true;
+    container = container.parentElement;
+  }
+  return false;
+}
+
 /**
  * Independent Reaction Detector module.
  * Supports both legacy ARIA-labeled buttons and Facebook Comet 2026 buttons
  * (including data-ad-rendering-role="like_button" and aria-label=null text="Like"/"Thích").
- * Never confuses post reaction counts ("Like: 3 people", "Love: 1 person") with the user's own reaction,
+ * Never gets trapped by Facebook's reaction-summary [role="toolbar"] (e.g. "Like: 3 people"),
+ * never confuses post reaction counts with the user's own reaction,
  * and strictly excludes comment Like buttons.
  */
 export class FacebookReactionDetector {
@@ -224,16 +242,33 @@ export class FacebookReactionDetector {
       if (res) return res;
     }
 
-    // Pass 2: Scoped post action bar when present, otherwise all non-comment buttons inside post
-    const actionBar = postEl.querySelector(FACEBOOK_SELECTORS.postActionBar);
-    const searchRoot =
-      actionBar && !isInsideCommentOrNestedArticle(actionBar, postEl) ? actionBar : postEl;
-    const buttons = Array.from(
-      searchRoot.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons),
-    );
+    // Pass 2: Explicit post-actions container (fixtures or semantic containers), falling through if empty/summary-only
+    const explicitActionBars = Array.from(postEl.querySelectorAll('[data-ffa-role="post-actions"]'));
+    for (const bar of explicitActionBars) {
+      if (isInsideCommentOrNestedArticle(bar, postEl)) continue;
+      const barButtons = Array.from(bar.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons));
+      for (const btn of barButtons) {
+        if (isInsideCommentOrNestedArticle(btn, postEl)) continue;
+        const res = classifyButton(btn, true);
+        if (res) return res;
+      }
+    }
 
-    for (const btn of buttons) {
-      if (isInsideCommentOrNestedArticle(btn, postEl)) continue;
+    // Pass 3: All non-comment buttons across the entire post element
+    // (Never restricted to the first [role="toolbar"], which on Facebook Comet is often the reaction-count summary bar!)
+    const allButtons = Array.from(
+      postEl.querySelectorAll<HTMLElement>(FACEBOOK_SELECTORS.reactionButtons),
+    ).filter((btn) => !isInsideCommentOrNestedArticle(btn, postEl));
+
+    // 3a. Prefer buttons located directly in the Like / Comment / Share action row
+    for (const btn of allButtons) {
+      if (!isSiblingOfCommentOrShareAction(btn, postEl)) continue;
+      const res = classifyButton(btn, true);
+      if (res) return res;
+    }
+
+    // 3b. Fallback: any valid post-level reaction button (e.g. standalone Reel player)
+    for (const btn of allButtons) {
       const res = classifyButton(btn, false);
       if (res) return res;
     }

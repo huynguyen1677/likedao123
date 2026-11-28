@@ -323,4 +323,84 @@ describe('FacebookAdapter on VI & EN Synthetic DOM Fixtures', () => {
     expect(res.verified).toBe(true);
     expect(res.verifiedReaction).toBe(ReactionType.LIKE);
   });
+
+  it('ignores top-navbar <h1>Thông báo</h1> and reaction-summary [role="toolbar"] so Vietnamese logged-in Comet posts detect NONE/LOVE instead of UNKNOWN', () => {
+    const parser = new DOMParser();
+    const viLoggedInDoc = parser.parseFromString(
+      `<!doctype html>
+      <html lang="vi">
+        <head><title>Trường CĐ Đại Việt Sài Gòn | Ho Chi Minh City | Facebook</title></head>
+        <body>
+          <div role="banner">
+            <h1>Thông báo</h1>
+            <button aria-label="Tài khoản">Acc</button>
+          </div>
+          <div role="main">
+            <h1>Trường CĐ Đại Việt Sài Gòn</h1>
+            <div role="article" aria-posinset="1">
+              <a href="https://www.facebook.com/truongcddaivietsaigon" role="link">Trường CĐ Đại Việt Sài Gòn</a>
+              <a href="https://www.facebook.com/truongcddaivietsaigon/posts/pfbid0test1" role="link">27 tháng 11, 2026 lúc 09:52</a>
+              <div data-ad-rendering-role="story_message">Bài viết thực tế có toolbar tóm tắt cảm xúc ở trên.</div>
+              <!-- Reaction-summary toolbar that previously trapped querySelector('[role="toolbar"]') -->
+              <div role="toolbar" aria-label="Xem ai đã bày tỏ cảm xúc">
+                <div role="button" aria-label="Thích: 12 người"></div>
+                <div role="button" aria-label="Yêu thích: 3 người"></div>
+              </div>
+              <!-- Real action bar below -->
+              <div>
+                <div role="button">Thích</div>
+                <div role="button">Bình luận</div>
+                <div role="button">Chia sẻ</div>
+              </div>
+            </div>
+            <div role="article" aria-posinset="2">
+              <a href="https://www.facebook.com/truongcddaivietsaigon" role="link">Trường CĐ Đại Việt Sài Gòn</a>
+              <a href="https://www.facebook.com/truongcddaivietsaigon/posts/pfbid0test2" role="link">26 tháng 11, 2026 lúc 10:31</a>
+              <div data-ad-rendering-role="story_message">Bài viết đã thả Yêu thích trên Facebook tiếng Việt.</div>
+              <div role="toolbar" aria-label="Xem ai đã bày tỏ cảm xúc">
+                <div role="button" aria-label="Yêu thích: 5 người"></div>
+              </div>
+              <div>
+                <div role="button">Yêu thích</div>
+                <div role="button">Bình luận</div>
+                <div role="button">Chia sẻ</div>
+              </div>
+            </div>
+          </div>
+        </body>
+      </html>`,
+      'text/html',
+    );
+
+    const page = adapter.detectPage(viLoggedInDoc, 'https://www.facebook.com/truongcddaivietsaigon');
+    expect(page.isSupportedFanpage).toBe(true);
+    expect(page.pageName).toBe('Trường CĐ Đại Việt Sài Gòn');
+
+    const scan = adapter.scanVisiblePosts(
+      viLoggedInDoc,
+      {
+        canonicalUrl: 'https://www.facebook.com/truongcddaivietsaigon',
+        pageSlug: 'truongcddaivietsaigon',
+        pageName: page.pageName,
+      },
+      refNow,
+      'Asia/Ho_Chi_Minh',
+    );
+
+    expect(scan.posts).toHaveLength(2);
+    expect(scan.posts[0]?.reaction).toBe(ReactionType.NONE);
+    expect(scan.posts[1]?.reaction).toBe(ReactionType.LOVE);
+
+    const classified = scan.posts.map((raw) =>
+      classifyDiscoveredPost({
+        raw,
+        fanpageId: 'fp_dv',
+        fanpageName: page.pageName!,
+        dateRange,
+        referenceNowUtc: refNow,
+      }),
+    );
+    expect(classified[0]?.status).toBe(PostStatus.PENDING_REVIEW);
+    expect(classified[1]?.status).toBe(PostStatus.ALREADY_REACTED);
+  });
 });

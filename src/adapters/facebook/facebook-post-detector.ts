@@ -415,15 +415,24 @@ export class FacebookPostDetector {
 
   private extractPostLink(article: Element) {
     const links = Array.from(article.querySelectorAll<HTMLAnchorElement>(FACEBOOK_SELECTORS.postTimestampLink));
+    let fallbackParsed: ReturnType<FacebookLinkParser['parsePostHref']> = null;
+
     for (const link of links) {
       if (link.closest(FACEBOOK_SELECTORS.commentContainers)) continue;
       if (link.closest(FACEBOOK_SELECTORS.sharedOriginContainers)) continue;
       const href = link.getAttribute('href');
-      if (!href || /\/stories\//i.test(href)) continue;
+      if (!href || /\/stories\//i.test(href) || /[?&]comment_id=/i.test(href)) continue;
       const parsed = this.linkParser.parsePostHref(href);
-      if (parsed?.canonicalUrl) return parsed;
+      if (!parsed?.canonicalUrl) continue;
+      // Prefer direct post / permalink / reel / video links over photo links when both exist
+      if (parsed.facebookPostId && /\/(posts|reel|reels|videos)\/|permalink\.php|story_fbid=/i.test(parsed.canonicalUrl)) {
+        return parsed;
+      }
+      if (!fallbackParsed) {
+        fallbackParsed = parsed;
+      }
     }
-    return null;
+    return fallbackParsed;
   }
 
   private extractContentPreview(article: Element): string {
